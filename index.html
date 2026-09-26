@@ -119,6 +119,7 @@
     <form id="typeForm"><input id="typed" placeholder="No cube? Type moves as you hold it: R U R' U'" autocomplete="off"><button>Do</button></form>
     <details><summary>Cube log</summary>
       <p class="row"><button id="imu">Reset gyro</button> Fixes fast drift: put the cube on a table, orange centre up, don't touch it, then press.</p>
+      <p class="row"><button id="save-log">Save log</button> Everything since the page opened, gyro readings too, as cube.log.</p>
       <pre id="log"></pre>
     </details>
   </section>
@@ -447,13 +448,15 @@ function log(line) {
   $('log').textContent = logLines.join('\n');
   trace(line);
 }
-// also send the log to serve.py (it writes cube.log); stops quietly on a plain static server
-let shipped = [], shipping = true;
-function trace(line) { if (shipping) shipped.push(`${new Date().toISOString().slice(11, 23)}  ${line}`); }
+// the full log, gyro readings too: serve.py gets it live and writes cube.log; on a static host (GitHub Pages)
+// the POST fails once and stops, and "Save log" downloads the same file
+const traced = []; // ponytail: kept in memory, ~1 MB an hour of gyro; cap it if sessions run for days
+let shipped = 0, shipping = true;
+function trace(line) { traced.push(`${new Date().toISOString().slice(11, 23)}  ${line}`); }
 setInterval(() => {
-  if (!shipped.length) return;
-  const body = shipped.join('\n') + '\n';
-  shipped = [];
+  if (!shipping || shipped === traced.length) return;
+  const body = traced.slice(shipped).join('\n') + '\n';
+  shipped = traced.length;
   fetch('/log', { method: 'POST', body }).then(r => { shipping &&= r.ok; }, () => { shipping = false; });
 }, 1000);
 const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
@@ -519,6 +522,7 @@ $('imu').onclick = async () => {
   note = 'Gyro reset sent. Pick the cube up, hold it as shown and press Space.';
   refresh();
 };
+$('save-log').onclick = () => Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([traced.join('\n') + '\n'])), download: 'cube.log' }).click();
 $('sync').onclick = () => (rx ? send(C.GOCUBE.getState) : setCube(cube, 'Not connected: re-planned from the on-screen cube.'));
 $('reset').onclick = async () => { await send(C.GOCUBE.resetSolved); setCube(C.SOLVED.slice(), 'Reset to solved.'); };
 $('scramble').onclick = () => follow('scramble');
