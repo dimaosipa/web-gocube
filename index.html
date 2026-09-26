@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cube Coach</title>
+<!-- Run: python3 -m http.server 8000, then open http://localhost:8000 in Chrome (Web Bluetooth). Tests: node test.mjs -->
+<style>
+  :root {
+    --bg: #f5f4f0; --card: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --line: #e4e2dc; --chip: #efede8;
+    --accent: #5b46f5; --ok: #178a4c; --warn: #d9480f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121214; --card: #1b1b1f; --ink: #f1f1f3; --muted: #9b9ba3; --line: #2c2c32; --chip: #26262c;
+      --accent: #9d8cff; --ok: #4cc38a; --warn: #ff8b52;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121214; --card: #1b1b1f; --ink: #f1f1f3; --muted: #9b9ba3; --line: #2c2c32; --chip: #26262c;
+    --accent: #9d8cff; --ok: #4cc38a; --warn: #ff8b52;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input { font: inherit; color: inherit; }
+  button { background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
+  h1 small { color: var(--muted); font-weight: 500; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #status, #gyro { color: var(--muted); font-size: 13px; }
+  #gyro.act { color: var(--warn); font-weight: 600; }
+  main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; padding: 16px; max-width: 1180px; margin: 0 auto; }
+  @media (max-width: 820px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  #view { display: block; width: 100%; aspect-ratio: 1; max-height: 72vh; touch-action: none; }
+  .panel { padding: 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  #steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
+  #steps li { flex: 1; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); padding: 6px 4px; border-radius: 8px; background: var(--chip); }
+  #steps li.now { color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  #steps li.done { color: var(--ok); }
+  #steps li.done::before { content: "✓ "; }
+  .dots i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--line); margin-left: 2px; vertical-align: 1px; }
+  .dots i.on { background: var(--ok); }
+  .stage { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  h2 { margin: 2px 0 0; font-size: 24px; letter-spacing: -0.02em; }
+  #hold { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; padding: 6px 10px; border-radius: 999px; background: var(--chip); }
+  #hold.flash { animation: flash 1.2s ease-out 2; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+  .sw { width: 14px; height: 14px; border-radius: 4px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+  #hold .ok { color: var(--ok); font-weight: 700; }
+  #hold .turn { color: var(--warn); font-weight: 600; }
+  #note { margin: 0; color: var(--muted); font-size: 14px; }
+  #alg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mv { min-width: 34px; text-align: center; padding: 5px 8px; border-radius: 7px; background: var(--chip); font: 600 16px/1.2 ui-monospace, "SF Mono", Menlo, monospace; }
+  .mv.done { opacity: .35; }
+  .mv.now { background: var(--accent); color: #fff; }
+  .mv.rot { font-style: italic; }
+  #next { display: flex; align-items: baseline; gap: 12px; min-height: 48px; }
+  #move { font: 700 40px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent); }
+  #desc { color: var(--ink); }
+  #hint { margin: 0; min-height: 21px; font-weight: 600; color: var(--ok); }
+  #hint.warn { color: var(--warn); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .opts { color: var(--muted); font-size: 14px; gap: 14px; }
+  form { display: flex; gap: 8px; }
+  #typed { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+  details { font-size: 13px; color: var(--muted); }
+  #log { max-height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+</style>
+<script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<header>
+  <h1>Cube Coach <small>CFOP with your GoCube</small></h1>
+  <div class="bar">
+    <span id="status">Not connected</span>
+    <button id="connect" class="primary">Connect GoCube</button>
+    <span id="gyro" class="muted"></span>
+    <button id="calibrate" title="Hold the cube as shown on screen, then press (or press Space)">Calibrate view</button>
+    <button id="sync" title="Ask the cube for its current state">Sync</button>
+    <button id="reset" title="Your cube is physically solved: tell the cube and the coach">My cube is solved</button>
+  </div>
+</header>
+<main>
+  <section class="card"><canvas id="view" aria-label="3D view of your cube"></canvas></section>
+  <section class="card panel">
+    <ol id="steps">
+      <li id="s-cross">Cross</li>
+      <li id="s-f2l">F2L <span class="dots"><i></i><i></i><i></i><i></i></span></li>
+      <li id="s-oll">OLL</li>
+      <li id="s-pll">PLL</li>
+    </ol>
+    <div>
+      <p class="stage" id="stage"></p>
+      <h2 id="case"></h2>
+    </div>
+    <div id="hold"></div>
+    <p id="note"></p>
+    <div id="alg"></div>
+    <div id="next"><span id="move"></span><span id="desc"></span></div>
+    <p id="hint"></p>
+    <div class="row">
+      <button id="scramble">Scramble</button>
+      <button id="drill-f2l" title="Keeps your cross, scrambles the pairs">F2L practice</button>
+      <button id="drill-ll" title="Keeps F2L, sets up a random OLL + PLL">Last-layer practice</button>
+      <button id="replan" title="Plan again from the cube as it is now">Re-plan</button>
+    </div>
+    <div class="row opts">
+      <label><input type="checkbox" id="oll2"> 2-look OLL</label>
+      <label><input type="checkbox" id="pll2"> 2-look PLL</label>
+    </div>
+    <form id="typeForm"><input id="typed" placeholder="No cube? Type moves as you hold it: R U R' U'" autocomplete="off"><button>Do</button></form>
+    <details><summary>Cube log</summary>
+      <p class="row"><button id="imu">Reset gyro</button> Fixes fast drift: put the cube on a table, orange centre up, don't touch it, then press.</p>
+      <pre id="log"></pre>
+    </details>
+  </section>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import * as C from './cube.js';
+
+const $ = id => document.getElementById(id);
+const HEX = { U: '#f4f4f4', R: '#d7262d', F: '#12a150', D: '#ffd60a', L: '#ff7a00', B: '#1d5fd8' };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+
+// ---- coach state ------------------------------------------------------------------------
+let cube = C.SOLVED.slice();          // cube frame, as the GoCube sees it
+let task, track, note = '';
+const opts = store.get('opts', { oll2: true, pll2: true });
+// gyro: q = latest sensor quaternion, axes = how the sensor sits in the cube (one-time setup),
+// cal = this session's calibration, setup = poses recorded so far while setting up, frame = how you hold it now
+const gyro = { q: null, axes: store.get('axes', null), cal: null, setup: null, frame: null };
+const holdFrame = () => (gyro.setup ? C.SETUP_POSES[gyro.setup.length] : track?.frame ?? task?.frame ?? C.YELLOW_TOP);
+const following = () => !!(gyro.cal && gyro.q && !gyro.setup);
+
+// ---- 3D cube: stickers laid out in the cube frame; the model's rotation is how the cube is held ---------
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+const controls = new OrbitControls(camera, canvas);
+Object.assign(controls, { enablePan: false, enableZoom: false, enableDamping: true });
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 2.5));
+const model = new THREE.Group();
+scene.add(model);
+
+function roundedSquare(size, r) {
+  const h = size / 2, s = new THREE.Shape();
+  s.moveTo(-h + r, -h); s.lineTo(h - r, -h); s.quadraticCurveTo(h, -h, h, -h + r); s.lineTo(h, h - r); s.quadraticCurveTo(h, h, h - r, h);
+  s.lineTo(-h + r, h); s.quadraticCurveTo(-h, h, -h, h - r); s.lineTo(-h, -h + r); s.quadraticCurveTo(-h, -h, -h + r, -h);
+  return new THREE.ShapeGeometry(s, 4);
+}
+const bodyGeo = new RoundedBoxGeometry(0.97, 0.97, 0.97, 4, 0.12), bodyMat = new THREE.MeshStandardMaterial({ color: 0x19191c, roughness: 0.5 });
+const stickerGeo = roundedSquare(0.84, 0.15);
+const cubies = [], stickers = [], byCubie = new Map();
+C.POS.forEach((p, i) => {
+  const c = C.cubieOf(p), k = c.join();
+  if (!byCubie.has(k)) {
+    const g = new THREE.Group();
+    g.position.set(...c);
+    g.userData = { home: g.position.clone(), ids: [] };
+    g.add(new THREE.Mesh(bodyGeo, bodyMat));
+    model.add(g); cubies.push(g); byCubie.set(k, g);
+  }
+  const n = new THREE.Vector3(...p.map(v => (Math.abs(v) === 3 ? Math.sign(v) : 0)));
+  const m = new THREE.Mesh(stickerGeo, new THREE.MeshBasicMaterial());
+  m.position.copy(n).multiplyScalar(0.487);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  byCubie.get(k).add(m); byCubie.get(k).userData.ids.push(i); stickers[i] = m;
+});
+
+// the colours to show at the end of an animation; pieces outside the focus are dimmed
+const snapshot = () => ({ v: cube.slice(), focus: new Set(task?.focus ?? []) });
+const DIM = new THREE.Color(0x44444a);
+function paint({ v, focus }) {
+  for (const g of cubies) {
+    const ids = g.userData.ids, lit = !focus.size || ids.length === 1 || focus.has(C.key(ids.map(i => v[i])));
+    for (const i of ids) stickers[i].material.color.set(HEX[v[i]]).lerp(DIM, lit ? 0 : 0.72);
+  }
+}
+
+// where the model should point: your hand (gyro) or the coach's "hold" instruction.
+// The gyro wobbles and slowly drifts, so near a square-on hold we show it square-on, blending to the raw
+// reading further out so turning the cube still looks smooth.
+const target = new THREE.Quaternion(), raw = new THREE.Quaternion(), square = new THREE.Quaternion(), m4 = new THREE.Matrix4();
+const toQ = (q, G) => q.setFromRotationMatrix(m4.set(G[0], G[1], G[2], 0, G[3], G[4], G[5], 0, G[6], G[7], G[8], 0, 0, 0, 0, 1));
+const SNAP = 0.44, FREE = 0.79; // ~25°: show square-on; beyond ~45°: show raw
+function retarget() {
+  if (!following()) return toQ(target, C.frameMat(holdFrame()));
+  const G = C.orient(gyro.q, gyro.cal, gyro.axes), f = C.nearestFrame(G);
+  toQ(raw, G);
+  if (!f) return target.copy(raw);
+  toQ(square, C.frameMat(f));
+  target.copy(raw).slerp(square, Math.min(1, Math.max(0, (FREE - raw.angleTo(square)) / (FREE - SNAP))));
+}
+const quatAngle = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a.reduce((s, v, i) => s + v * b[i], 0)) / Math.hypot(...a) / Math.hypot(...b)));
+
+// face turns: rotate one layer (model coords), then repaint from the snapshot taken for its end
+const queue = [];
+let anim = null;
+const spin = (face, quarters, after) => queue.push({ axis: new THREE.Vector3(...C.AXIS[face]), angle: -quarters * Math.PI / 2, after });
+function settle(a) { for (const g of a.group ?? []) { g.position.copy(g.userData.home); g.quaternion.identity(); } paint(a.after); }
+function tick(now) {
+  if (queue.length > 6) { if (anim) settle(anim); anim = null; paint(queue.at(-1).after); queue.length = 0; } // cube outran us
+  if (!anim && queue.length) { anim = queue.shift(); anim.t0 = now; anim.group = cubies.filter(g => Math.round(g.userData.home.dot(anim.axis)) === 1); }
+  if (anim) {
+    const t = Math.min(1, (now - anim.t0) / (queue.length ? 70 : 160)), e = 1 - (1 - t) ** 3;
+    const q = new THREE.Quaternion().setFromAxisAngle(anim.axis, anim.angle * e);
+    for (const g of anim.group) { g.position.copy(g.userData.home).applyQuaternion(q); g.quaternion.copy(q); }
+    if (t === 1) { settle(anim); anim = null; }
+  }
+  model.quaternion.slerp(target, following() ? 0.35 : 0.18);
+  model.updateMatrixWorld();
+  aimArrow();
+  arrow.visible = !anim && !queue.length;
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+// the ring arrow around the layer to turn next, with the move written at its head; it lives on the model,
+// so it stays on the right physical layer however you hold the cube
+const arrow = new THREE.Group(), ARC = Math.PI * 1.3, Z = new THREE.Vector3(0, 0, 1), spinQ = new THREE.Quaternion();
+model.add(arrow);
+function textSprite(text, color) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const x = c.getContext('2d');
+  x.font = '700 80px ui-monospace, Menlo, monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.lineWidth = 16; x.strokeStyle = 'rgba(0,0,0,.6)'; x.strokeText(text, 128, 66);
+  x.fillStyle = color; x.fillText(text, 128, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  s.scale.set(1.2, 0.6, 1);
+  return s;
+}
+function showArrow(step, warn) {
+  arrow.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+  arrow.clear();
+  if (!step) return;
+  const { letter, amt } = step, up = letter.toUpperCase(), rot = 'xyz'.includes(letter);
+  const face = holdFrame()[C.FACES.indexOf({ M: 'L', E: 'D', S: 'F', X: 'R', Y: 'U', Z: 'F' }[up] ?? up)]; // cube face it turns like
+  const n = new THREE.Vector3(...C.AXIS[face]), radius = rot ? 2.45 : 2.15, color = css(warn ? '--warn' : '--accent');
+  const mat = new THREE.MeshBasicMaterial({ color }), g = new THREE.Group();
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.5, 24), mat);
+  head.position.set(radius * Math.cos(ARC), radius * Math.sin(ARC), 0);
+  head.rotation.z = ARC;
+  const label = textSprite(step.t ?? C.fmt(step), color);
+  label.position.copy(head.position).multiplyScalar(1.2);
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(radius, 0.07, 12, 96, ARC), mat), head, label);
+  g.userData.z = amt === 3 ? n : n.clone().negate(); // ring runs counter-clockwise about its z; clockwise about n = counter-clockwise about -n
+  g.position.copy(n).multiplyScalar(rot || 'MES'.includes(letter) ? 0 : letter !== up ? 0.5 : 1);
+  arrow.add(g);
+}
+function aimArrow() { // turn the ring about its axis so its open side faces away from the camera
+  const g = arrow.children[0];
+  if (!g) return;
+  g.quaternion.setFromUnitVectors(Z, g.userData.z);
+  const cam = model.worldToLocal(camera.position.clone()).sub(g.position).applyQuaternion(spinQ.copy(g.quaternion).invert());
+  g.quaternion.multiply(spinQ.setFromAxisAngle(Z, Math.atan2(cam.y, cam.x) - ARC / 2));
+}
+
+const CAM = { cross: [0.9, -1, 1], oll: [0.35, 1.7, 1], pll: [0.7, 1.05, 1] };
+function aim(stage) { camera.position.set(...(CAM[stage] ?? [0.9, 0.95, 1])).setLength(12); camera.lookAt(0, 0, 0); controls.update(); }
+new ResizeObserver(() => {
+  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  camera.aspect = canvas.clientWidth / canvas.clientHeight;
+  camera.updateProjectionMatrix();
+}).observe(canvas);
+
+// ---- panel ---------------------------------------------------------------------------------------
+const WHAT = { U: 'top', D: 'bottom', R: 'right', L: 'left', F: 'front', B: 'back' };
+const WAY = { // [clockwise, counter-clockwise], in the words you'd use holding it
+  U: ['to the left', 'to the right'], D: ['to the right', 'to the left'], E: ['to the right', 'to the left'],
+  R: ['up', 'down'], L: ['down', 'up'], M: ['down', 'up'], F: ['clockwise', 'counter-clockwise'], S: ['clockwise', 'counter-clockwise'],
+  B: ['clockwise, seen from the back (top goes left)', 'counter-clockwise, seen from the back (top goes right)'],
+  x: ['front goes up', 'front goes down'], y: ['right side comes to the front', 'left side comes to the front'], z: ['top goes to the right', 'top goes to the left'],
+};
+function describe({ letter, amt }) {
+  const up = letter.toUpperCase(), way = amt === 2 ? 'twice (180°)' : WAY['xyz'.includes(letter) ? letter : up][amt === 3 ? 1 : 0];
+  if ('xyz'.includes(letter)) return `Rotate the whole cube: ${way}`;
+  if ('MES'.includes(letter)) return `Middle slice ${way}`;
+  return `${WHAT[up][0].toUpperCase() + WHAT[up].slice(1)} ${letter === up ? 'face' : 'two layers'} ${way}`;
+}
+const VIEW_TURNS = ['y', "y'", 'y2', 'x', "x'", 'x2', 'z', "z'", 'z2'];
+function renderHold() {
+  const frame = holdFrame(), [top, front] = [frame[0], frame[2]];
+  let check = '';
+  if (following() && gyro.frame) {
+    const r = VIEW_TURNS.find(r => C.compile(r, gyro.frame)[0].frame === frame);
+    check = gyro.frame === frame ? ' <span class="ok">✓</span>'
+      : ` <span class="turn">↻ ${r ? `${r}: ${describe(C.parse(r)[0]).replace('Rotate the whole cube: ', '')}` : 'turn it to match'}</span>`;
+  }
+  $('hold').innerHTML = `Hold <span class="sw" style="--c:${HEX[top]}"></span> <b>${C.COLOR[top]}</b> on top, `
+    + `<span class="sw" style="--c:${HEX[front]}"></span> <b>${C.COLOR[front]}</b> in front${check}`;
+}
+const SLOT_NAME = { FR: 'front-right', FL: 'front-left', BR: 'back-right', BL: 'back-left' };
+function slotNote(frame) { // where the target slot is, as you hold the cube right now
+  if (task?.stage !== 'f2l') return '';
+  const at = Object.keys(SLOT_NAME).find(k => C.key(frame[C.FACES.indexOf(k[0])] + frame[C.FACES.indexOf(k[1])]) === C.key(task.xy));
+  return `Target: the ${[...task.xy].map(f => C.COLOR[f]).join('–')} pair, into the ${SLOT_NAME[at]} slot.`;
+}
+let shownFrame;
+function refresh() {
+  const frame = holdFrame();
+  $('stage').textContent = gyro.setup ? 'Orientation setup' : task.title;
+  $('case').textContent = gyro.setup ? `Pose ${gyro.setup.length + 1} of 4` : task.name;
+  renderHold();
+  if (shownFrame && shownFrame !== frame) { $('hold').classList.remove('flash'); void $('hold').offsetWidth; $('hold').classList.add('flash'); }
+  shownFrame = frame;
+  $('note').textContent = gyro.setup ? 'Once only, so the screen can follow your cube: hold it exactly like the picture, keep it still, press Space. Four poses.'
+    : [slotNote(frame), task.note].filter(Boolean).join(' ');
+  $('alg').replaceChildren(...(gyro.setup ? [] : track?.steps ?? []).map((st, k) => {
+    const el = document.createElement('span');
+    el.className = `mv${k <= track.pos ? ' done' : k === track.pos + 1 ? ' now' : ''}${st.turns.length ? '' : ' rot'}`;
+    el.textContent = st.t;
+    return el;
+  }));
+  const off = !gyro.setup && track?.off.length ? C.parse(track.undo())[0] : null, nx = gyro.setup ? null : off ?? track?.next;
+  $('move').textContent = nx ? nx.t ?? C.fmt(nx) : '';
+  $('desc').textContent = nx ? describe(nx) : '';
+  $('hint').textContent = off ? `Oops! Undo with ${track.undo()}` : note;
+  $('hint').className = off ? 'warn' : '';
+  const pairs = C.crossOk(cube) ? C.PAIRS.filter(xy => C.pairOk(cube, xy)).length : 0;
+  const done = { cross: C.crossOk(cube), f2l: C.f2lOk(cube), oll: C.f2lOk(cube) && C.ollOk(cube), pll: C.solved(cube) };
+  for (const k in done) $(`s-${k}`).className = done[k] ? 'done' : task.stage === k ? 'now' : '';
+  $('s-f2l').querySelectorAll('i').forEach((d, j) => { d.className = j < pairs ? 'on' : ''; });
+  showArrow(nx, !!off);
+  retarget();
+  const [text, act] = !gyro.q ? ['', false] : gyro.setup ? [`Orientation setup: pose ${gyro.setup.length + 1}/4, press Space`, true]
+    : !gyro.axes ? ['Orientation: not set up', true] : !gyro.cal ? ['Orientation: hold as shown, press Space', true] : ['Orientation: following ✓', false];
+  $('gyro').textContent = text;
+  $('gyro').className = act ? 'act' : '';
+  $('calibrate').className = act ? 'primary' : '';
+}
+
+// ---- coaching ------------------------------------------------------------------------------------
+let aimed;
+function replan(msg = '') {
+  task = C.nextTask(cube, opts);
+  track = task.alg ? new C.Tracker(task.alg, task.frame, cube) : null;
+  note = task.stage === 'solved' && msg ? '🎉 Solved! Scramble again, or practice F2L or the last layer.' : msg;
+  if (task.stage !== aimed) { aim(task.stage); aimed = task.stage; }
+}
+function progress(m) {
+  if (!track) return replan();
+  const st = track.update(cube, m);
+  if (track.done) return replan(task.stage === 'scramble' ? '✓ Scrambled. Let’s solve it!' : `✓ ${task.name} done`);
+  if (st === 'off' && track.off.length > 3) return replan('New plan from where your cube is now.');
+  if (st !== 'ok' && task.goal?.(cube)) return replan(`✓ ${task.name}: done your own way`);
+}
+function onTurn(m) { // one cube-frame quarter turn, from the cube or typed
+  cube = C.apply(cube, [m]);
+  note = '';
+  progress(m);
+  spin(m.letter, m.amt === 3 ? -1 : 1, snapshot());
+  refresh();
+}
+function follow(kind) {
+  const [title, alg, frame, msg] = {
+    scramble: ['Scramble', C.scramble(), C.HOME, 'Follow the moves, then the coach takes over.'],
+    f2l: ['F2L practice', C.f2lDrill(), C.YELLOW_TOP, C.crossOk(cube) ? 'Keeps your cross, scrambles the pairs.' : 'Tip: this keeps whatever cross you have; solve it first.'],
+    ll: ['Last-layer practice', C.llDrill(), C.YELLOW_TOP, C.f2lOk(cube) ? 'Sets up a random OLL + PLL.' : 'Tip: works best with F2L solved.'],
+  }[kind];
+  task = { stage: 'scramble', title, name: 'Follow these moves', frame, alg, focus: [] };
+  track = new C.Tracker(alg, frame, cube);
+  note = msg;
+  if (aimed !== 'scramble') { aim('scramble'); aimed = 'scramble'; }
+  paint(snapshot());
+  refresh();
+}
+function setCube(s, msg) {
+  cube = s;
+  replan(msg);
+  paint(snapshot());
+  refresh();
+}
+
+// ---- orientation: one-time 4-pose setup, then one pose per session to line the screen up with you -------
+function calibrate() {
+  if (!gyro.q) { note = 'No orientation data yet: connect your cube first.'; return refresh(); }
+  if (gyro.axes && !gyro.setup) {
+    gyro.cal = C.calibrate(gyro.q, holdFrame(), gyro.axes);
+    gyro.frame = holdFrame();
+    note = '✓ Calibrated: the screen now follows your cube. Press Space again whenever it drifts.';
+    return refresh();
+  }
+  if (!gyro.setup) { gyro.setup = []; note = ''; return refresh(); } // show pose 1 first
+  gyro.setup.push({ q: gyro.q.slice(), frame: holdFrame() });
+  log(`pose ${gyro.setup.length}: ${gyro.q.map(v => +v.toFixed(0)).join(' ')}`);
+  if (gyro.setup.length < C.SETUP_POSES.length) return refresh();
+  const poses = gyro.setup, fit = C.fitAxes(poses);
+  gyro.setup = null;
+  log(`orientation fit: M=[${fit.M}] inv=${fit.inv} err=${fit.err.toFixed(2)}`);
+  if (!(fit.err <= 1.5)) { note = "Those poses didn't line up. Press Calibrate view to try again, holding each pose a bit more carefully."; return refresh(); }
+  gyro.axes = { M: fit.M, inv: fit.inv };
+  store.set('axes', gyro.axes);
+  gyro.cal = C.calibrate(poses.at(-1).q, poses.at(-1).frame, gyro.axes);
+  gyro.frame = poses.at(-1).frame;
+  note = '✓ Orientation set up: the screen follows your cube now.';
+  refresh();
+}
+function onOrientation(q) {
+  if (q.length !== 4 || !q.every(Number.isFinite) || !q.some(Boolean)) return log(`odd orientation message: ${q}`);
+  const first = !gyro.q;
+  gyro.q = q;
+  if (first) {
+    log(`orientation data: ${q.join(' ')}`);
+    if (!gyro.axes) gyro.setup = []; // one-time setup: show pose 1 right away
+    refresh();
+  }
+  if (!following()) return;
+  // drift: when the cube has rested (turned < 4° in a second: slower than any real turn, faster than gyro drift)
+  // near a square-on hold, re-anchor to that hold
+  const now = performance.now(), G = C.orient(q, gyro.cal, gyro.axes), f = C.nearestFrame(G);
+  const off = f ? toQ(raw, G).angleTo(toQ(square, C.frameMat(f))) : Math.PI, deg = r => (r * 180 / Math.PI).toFixed(1);
+  if (now - (gyro.traced ?? 0) > 250) { gyro.traced = now; trace(`gyro ${q.join(' ')}  ${f} off ${deg(off)}°`); }
+  if (!gyro.rest || quatAngle(gyro.rest.q, q) > 0.07) gyro.rest = { q, t: now };
+  else if (f && now - gyro.rest.t > 1000 && off < SNAP) {
+    gyro.cal = C.calibrate(q, f, gyro.axes);
+    gyro.rest = { q, t: now };
+    trace(`re-anchored to ${f}: corrected ${deg(off)}°`);
+  }
+  retarget();
+  if (f && f !== gyro.frame) { gyro.frame = f; renderHold(); }
+}
+
+// ---- GoCube over Web Bluetooth ------------------------------------------------------------------------
+let device, rx, pending = [];
+const logLines = [];
+function log(line) {
+  logLines.push(`${new Date().toLocaleTimeString()}  ${line}`);
+  if (logLines.length > 200) logLines.shift();
+  $('log').textContent = logLines.join('\n');
+  trace(line);
+}
+// also send the log to serve.py (it writes cube.log); stops quietly on a plain static server
+let shipped = [], shipping = true;
+function trace(line) { if (shipping) shipped.push(`${new Date().toISOString().slice(11, 23)}  ${line}`); }
+setInterval(() => {
+  if (!shipped.length) return;
+  const body = shipped.join('\n') + '\n';
+  shipped = [];
+  fetch('/log', { method: 'POST', body }).then(r => { shipping &&= r.ok; }, () => { shipping = false; });
+}, 1000);
+const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+const send = async code => { if (rx) await rx.writeValue(new Uint8Array([code])); };
+async function connect() {
+  if (!navigator.bluetooth) { $('status').textContent = 'No Web Bluetooth here: open this page in Chrome or Edge.'; return; }
+  try {
+    if (!device) {
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'GoCube' }, { namePrefix: 'Rubik' }, { services: [C.GOCUBE.service] }], optionalServices: [C.GOCUBE.service],
+      });
+      device.ongattserverdisconnected = () => { rx = null; $('status').textContent = 'Disconnected. Twist a face to wake the cube, then Connect.'; log('disconnected'); };
+    }
+    $('status').textContent = `Connecting to ${device.name}…`;
+    const service = await (await device.gatt.connect()).getPrimaryService(C.GOCUBE.service);
+    const tx = await service.getCharacteristic(C.GOCUBE.notify);
+    rx = await service.getCharacteristic(C.GOCUBE.write);
+    tx.oncharacteristicvaluechanged = e => { const v = e.target.value; onBytes(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); };
+    await tx.startNotifications();
+    $('status').textContent = `Connected: ${device.name}`;
+    log(`connected to ${device.name}`);
+    await send(C.GOCUBE.getState);
+    await send(C.GOCUBE.getBattery);
+    setTimeout(() => { if (rx && !gyro.q) { log('no orientation data yet: asking the cube to send it'); send(C.GOCUBE.enableOrientation); } }, 2500);
+  } catch (e) {
+    $('status').textContent = e.name === 'NotFoundError' ? 'No cube picked. Twist it to wake it, close the GoCube app, try again.' : e.message;
+    log(`connect failed: ${e.name}: ${e.message}`);
+  }
+}
+function onBytes(b) {
+  pending.push(...b);
+  while (pending.length) {
+    if (pending[0] !== 0x2a) { pending.shift(); continue; }          // resync on the next frame start
+    if (pending.length < 2 || pending.length < pending[1] + 2) return; // wait for the rest
+    onFrame(pending.splice(0, pending[1] + 2));
+  }
+}
+function onFrame(raw) {
+  const f = C.parseFrame(raw);
+  if (!f) return log(`${hex(raw)}  (garbled, ignored)`);
+  if (f.type === 'orientation') return onOrientation(f.q);
+  if (f.type === 'moves') { log(`${hex(raw)}  → ${f.moves.map(C.fmt).join(' ')} (cube faces)`); f.moves.forEach(m => onTurn(m)); }
+  else if (f.type === 'state') {
+    log(`${hex(raw)}  → state ${f.state.join('')}`);
+    if (!C.valid(f.state)) { note = "The cube's state didn't make sense. Solve it by hand, then press “My cube is solved”."; refresh(); return; }
+    if (!C.same(f.state, cube)) log('state differs from the one tracked here: using the cube\'s');
+    setCube(f.state, 'Synced with your cube.');
+  }
+  else if (f.type === 'battery') { $('status').textContent = `Connected: ${device.name} · battery ${f.level}%`; log(`battery ${f.level}%`); }
+  else log(`${hex(raw)}  (message type ${f.code})`);
+}
+
+// ---- controls ---------------------------------------------------------------------------------------
+$('connect').onclick = connect;
+$('calibrate').onclick = e => { if (e.shiftKey) { gyro.axes = null; gyro.setup = null; } calibrate(); }; // shift-click redoes the setup
+document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target !== $('typed')) { e.preventDefault(); calibrate(); } });
+document.addEventListener('click', () => { if (document.activeElement !== $('typed')) document.activeElement?.blur(); }); // so Space never re-presses a button
+$('imu').onclick = async () => {
+  if (!rx) return;
+  await send(C.GOCUBE.resetGyro);
+  log('sent gyro reset (0x57)');
+  gyro.cal = null; // the cube's reference moves, so line the view up again
+  note = 'Gyro reset sent. Pick the cube up, hold it as shown and press Space.';
+  refresh();
+};
+$('sync').onclick = () => (rx ? send(C.GOCUBE.getState) : setCube(cube, 'Not connected: re-planned from the on-screen cube.'));
+$('reset').onclick = async () => { await send(C.GOCUBE.resetSolved); setCube(C.SOLVED.slice(), 'Reset to solved.'); };
+$('scramble').onclick = () => follow('scramble');
+$('drill-f2l').onclick = () => follow('f2l');
+$('drill-ll').onclick = () => follow('ll');
+$('replan').onclick = () => setCube(cube, 'Re-planned.');
+for (const k of ['oll2', 'pll2']) {
+  $(k).checked = opts[k];
+  $(k).onchange = () => { opts[k] = $(k).checked; store.set('opts', opts); if (task.stage !== 'scramble') setCube(cube); };
+}
+$('typeForm').onsubmit = e => {
+  e.preventDefault();
+  try {
+    for (const st of C.compile($('typed').value, holdFrame())) {
+      for (const t of st.turns) for (const amt of t.amt === 2 ? [1, 1] : [t.amt]) onTurn({ letter: t.letter, amt });
+    }
+    $('typed').value = '';
+  } catch (err) { $('hint').textContent = err.message; $('hint').className = 'warn'; }
+};
+window.coach = { onBytes, onOrientation, calibrate, gyro, model }; // for poking at it from the console
+
+replan();
+note = 'Connect your GoCube (twist a face to wake it, close the GoCube phone app), or type moves below to try it without the cube.';
+paint(snapshot());
+refresh();
+model.quaternion.copy(target);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
