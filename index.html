@@ -76,6 +76,12 @@
   #explain p:last-child { margin: 0; }
   #progress { margin: 0; font-size: 17px; font-weight: 600; }
   #progress.ok { color: var(--ok); }
+  #pair-steps p { margin: 0 0 6px; font-weight: 600; }
+  #pair-steps p small { color: var(--muted); font-weight: 500; }
+  #pair-steps label { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; color: var(--muted); }
+  #pair-steps label.now { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); font-weight: 600; }
+  #pair-steps label.ok { color: var(--ok); }
+  #pair-steps input { accent-color: var(--ok); width: 18px; height: 18px; margin: 0; pointer-events: none; flex: none; }
   #goal { border: 1.5px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
   #goal .stage { color: var(--accent); }
   #goal h3 { margin: 0; font-size: 20px; }
@@ -130,6 +136,7 @@
     </div>
     <div id="explain" class="learn"></div>
     <p id="progress" class="learn"></p>
+    <div id="pair-steps"></div>
     <div class="row learn">
       <button id="demo-btn">▶ Watch demo</button>
       <button id="help-btn">Show my moves</button>
@@ -188,6 +195,7 @@ const opts = store.get('opts', { oll2: true, pll2: true });
 // cal = this session's calibration, setup = poses recorded so far while setting up, frame = how you hold it now
 const gyro = { q: null, axes: store.get('axes', null), cal: null, setup: null, frame: null };
 // lessons: mode = lesson index or 'solve'; help = moves shown; demo = sample cube being played
+let f2lX = null; // cube face in front for the F2L pair you're on
 let mode = store.get('mode', 0), help = false, demo = null, pendingSetup = null, f2lRun = null, sel = store.get('goal', null);
 const lesson = () => (mode === 'solve' ? null : C.LESSONS[mode]);
 const holdFrame = () => (gyro.setup ? C.SETUP_POSES[gyro.setup.length] : demo ? demoFrame() : track?.frame ?? task?.frame ?? C.YELLOW_TOP);
@@ -377,8 +385,7 @@ const TEXT = {
       <p>Then turn that side <b>twice</b>. The petal drops to the bottom with white facing down. Do all four, and turn the cube over: a white cross, with each edge matching its side centre.</p>`,
     progress: s => `${C.crossCount(s)} of 4 white edges in place` },
   f2l: { tab: 'F2L', title: 'First two layers',
-    explain: `<p>Each white corner goes in with the edge that shares its two side colours, as a pair, into the slot between those two centres. Keep yellow on top and hold the slot you're working on at <b>front-right</b>.</p>
-      <p>Wherever the pair sits is one of <b>41 cases</b>, each with its own short alg. The coach names the case on your cube. Solve it without help 3 times and it's learned; with <b>Show my moves</b> it counts a third.</p>`,
+    explain: `<p>Each white corner goes in with the edge that has its two side colours. Do one pair at a time, yellow on top, the pair's slot at <b>front-right</b>. Three steps, ticked off below as you go.</p>`,
     progress: s => (C.crossOk(s) ? `${C.PAIRS.filter(p => C.pairOk(s, p)).length} of 4 pairs in` : 'Cross first') },
   ycross: { tab: 'Yellow cross', title: 'Yellow cross',
     explain: `<p>Look at the top and ignore the corners. How many <b>yellow edges</b> face up? <b>Dot</b>: none. <b>L</b>: two next to each other, hold them at back and left. <b>Line</b>: two opposite, hold it left to right.</p>
@@ -408,6 +415,24 @@ function caption(st) {
   }[st.kind]();
 }
 const NAME = { daisy: st => `Petal ${st.n}`, cross: st => `White edge ${st.n}`, f2l: st => `Case #${st.n}`, repeat: () => 'That go' };
+
+// F2L: one pair as three steps, ticked live like the daisy's petals
+const PAIR_STEPS = [
+  ['free', 'Get the corner and edge into the top layer'],
+  ['paired', 'Pair them up: side by side, colours matching'],
+  ['done', 'Turn the top so the pair is over its slot, then put it in'],
+];
+// ticks stick for the pair you're on: pairing (R U R') briefly lifts the corner out of the top layer
+const reached = { real: null, demo: null };
+function pairView(s, st, memo) { // st = an f2l step (frame, xy, n)
+  const live = C.pairSteps(s, st.frame[2]), lead = PAIR_STEPS.findIndex(([k]) => !live[k]);
+  if (reached[memo]?.X !== st.frame[2]) reached[memo] = { X: st.frame[2], k: 0 };
+  const r = reached[memo], k = (r.k = Math.max(r.k, lead < 0 ? 3 : lead)), now = k === 3 ? -1 : k;
+  const ok = Object.fromEntries(PAIR_STEPS.map(([key], j) => [key, j < k]));
+  const name = [...st.xy].map(f => C.COLOR[f]).join('–'), pairsIn = C.PAIRS.filter(p => C.pairOk(s, p)).length;
+  return { html: `<p>Pair ${Math.min(4, pairsIn + 1)} of 4: ${name} <small>· case #${st.n}</small></p>`
+    + PAIR_STEPS.map(([k, label], j) => `<label class="${ok[k] ? 'ok' : j === now ? 'now' : ''}"><input type="checkbox" tabindex="-1" ${ok[k] ? 'checked' : ''}>${j + 1}. ${label}</label>`).join('') };
+}
 
 // ---- lesson panel --------------------------------------------------------------------------------
 const pts = () => store.get('f2l', {}); // F2L case -> thirds of a point; 9 = learned
@@ -466,13 +491,19 @@ function refresh() {
     $('next-lesson').hidden = !(task.stage === 'done' && C.LESSONS[mode + 1]);
     if (L.id === 'f2l') renderCases();
   }
+  const f2lSt = !L ? null : demo ? (seg?.kind === 'f2l' ? seg : null) : task.kind === 'f2l' ? task : null;
+  const pv = f2lSt && pairView(demo ? demoState() : cube, f2lSt, demo ? 'demo' : 'real');
+  $('pair-steps').hidden = !pv || (demo && demo.pos === demo.moves.length - 1);
+  if (pv) $('pair-steps').innerHTML = pv.html;
   renderHold();
   if (shownFrame && shownFrame !== frame) { $('hold').classList.remove('flash'); void $('hold').offsetWidth; $('hold').classList.add('flash'); }
   shownFrame = frame;
   const doneNote = task.stage !== 'done' ? '' : L && !store.get('done', []).includes(L.id) ? 'Your cube is already past this step. Press Practice scramble to mix it up, or Watch demo first.'
     : (C.LESSONS[mode + 1] ? `Next: ${TEXT[C.LESSONS[mode + 1].id].title}. Or Practice scramble to go again.` : 'Your cube is solved! 🎉 Practice scramble to go again.');
   $('note').textContent = gyro.setup ? 'Once only, so the screen can follow your cube: hold it exactly like the picture, keep it still, press Space. Four poses.'
-    : demo ? (demo.pos === demo.moves.length - 1 ? `✓ ${T.title} done. Now try it on your cube.` : caption(seg)) : [slotNote(frame), task.note, doneNote].filter(Boolean).join(' ');
+    : demo ? (demo.pos === demo.moves.length - 1 ? `✓ ${T.title} done. Now try it on your cube.` : pv ? '' : caption(seg))
+    : pv ? (task.pre ? 'A piece is stuck in another slot: take it out first.' : '') // the steps above say what to do
+    : [slotNote(frame), task.note, doneNote].filter(Boolean).join(' ');
   const moves = !gyro.setup && (!L || help || demo || task.stage === 'scramble');
   // the alg being followed: the demo's current step, or your cube's tracker
   const chips = !moves ? [] : demo ? demo.moves.map((m, k) => ({ ...m, k })).filter(m => m.seg === seg)
@@ -508,7 +539,8 @@ let aimed;
 function lessonTask() {
   const L = lesson(), Y = C.YELLOW_TOP;
   if (L.goal(cube)) return { stage: 'done', frame: Y, alg: '', focus: [] };
-  const st = C.lessonStep(mode, cube);
+  const st = C.lessonStep(mode, cube, lesson().id === 'f2l' ? f2lX : undefined);
+  if (st.kind === 'f2l') f2lX = st.frame[2];
   if (st.alg === undefined) return { stage: 'stuck', frame: Y, alg: '', focus: [], note: "Can't find a plan from here. Press Sync, or Practice scramble to start over." };
   return { ...st, stage: st.stage ?? 'lesson', name: NAME[st.kind](st), note: caption(st) };
 }
@@ -616,7 +648,7 @@ function demoFrame() { // how to hold it for the next move
   if (i >= m.length) return m.at(-1).mv.frame;
   return i === 0 || m[i].seg !== m[i - 1].seg ? m[i].seg.frame : m[i - 1].mv.frame;
 }
-function jump() { queue.length = 0; if (anim) settle(anim); anim = null; paint(snapshot()); }
+function jump() { reached.demo = null; queue.length = 0; if (anim) settle(anim); anim = null; paint(snapshot()); }
 function startDemo(n) {
   stopPlay();
   const d = C.demo(mode, n);
