@@ -98,6 +98,59 @@ for (let n = 0; n < 60; n++) {
 }
 console.log(`planner: 60 solves, ${tasks} tasks, ${((performance.now() - t0) / tasks).toFixed(1)} ms/task`);
 
+// ---- lessons: every last-layer state is reachable by repeating the lesson's one alg -------------------
+const L = id => C.LESSONS.findIndex(l => l.id === id);
+for (const [id, states, max] of [['ycross', ollStates, 3], ['yface', ollStates.filter(C.eoOk), 3], ['corners', pllStates, 3], ['edges', pllStates.filter(C.cornersOk), 3]]) {
+  for (const s of states) {
+    if (C.LESSONS[L(id)].goal(s)) continue;
+    let t = s, k = 0;
+    for (; !C.LESSONS[L(id)].goal(t); k++) {
+      const st = C.lessonStep(L(id), t);
+      assert.ok(st.alg !== undefined && st.lesson === L(id) && k < max + 1, `${id}: no step`);
+      t = apply(t, C.turnsOf(st.alg, st.frame));
+    }
+  }
+}
+assert.equal(C.eoShape(apply(SOLVED, C.turnsOf(C.invert("F R U R' U' F'"), Y))), 'line');
+assert.equal(C.eoShape(apply(SOLVED, C.turnsOf(C.invert("F R U R' U' F' U F R U R' U' F'"), Y))), 'L');
+// whole beginner path from random scrambles, one step at a time; each step must make progress
+{
+  const t1 = performance.now();
+  let steps = 0, daisyMax = 0;
+  for (let n = 0; n < 40; n++) {
+    let s = apply(SOLVED, C.scramble());
+    for (let k = 0; !C.solved(s); k++) {
+      assert.ok(k < 40, 'lesson path is going in circles');
+      const st = C.lessonStep(C.LESSONS.length - 1, s);
+      assert.ok(st.alg !== undefined, `lesson ${st.lesson}: no step`);
+      if (st.kind === 'daisy') daisyMax = Math.max(daisyMax, C.htm(st.alg));
+      s = apply(s, C.turnsOf(st.alg, st.frame));
+      if (st.kind !== 'repeat') assert.ok(st.goal(s), `${st.kind} step misses its goal: ${st.alg}`);
+      steps++;
+    }
+  }
+  console.log(`lessons: 40 solves, ${steps} steps, ${((performance.now() - t1) / steps).toFixed(1)} ms/step, longest daisy step ${daisyMax}`);
+}
+// demos end at their goal; F2L case setups keep cross + finished pairs and give exactly that case
+for (let k = 0; k < C.LESSONS.length; k++) {
+  const d = C.demo(k, 17);
+  assert.ok(d.steps.length && !C.LESSONS[k].goal(d.start), `demo ${k}`);
+  assert.ok(C.LESSONS[k].goal(d.steps.reduce((s, st) => apply(s, C.turnsOf(st.alg, st.frame)), d.start)), `demo ${k} misses its goal`);
+}
+for (let n = 0; n < 10; n++) {
+  const s = apply(SOLVED, C.turnsOf(C.f2lDrill(), Y)), had = C.PAIRS.filter(p => C.pairOk(s, p));
+  for (const c of F2L) {
+    const set = C.caseSetup(s, c.n), t = apply(s, C.turnsOf(set.alg, set.frame));
+    assert.ok(C.crossOk(t) && had.every(p => C.pairOk(t, p)), `setup ${c.n} breaks what was solved`);
+    const r = C.pairPlan(t, set.frame[2]);
+    assert.ok(r && !r.pre && r.n === c.n, `setup ${c.n} gives case ${r?.n}`);
+  }
+}
+for (const id of ['ycross', 'yface', 'corners', 'edges']) { // practice keeps earlier stages on a solved cube
+  const t = apply(SOLVED, C.turnsOf(C.practice(L(id), SOLVED), Y));
+  assert.ok(!C.LESSONS[L(id)].goal(t) && (L(id) === 3 || C.LESSONS[L(id) - 1].goal(t)), `practice ${id}`);
+}
+
 // ---- tracker: follow an alg quarter turn by quarter turn, like the cube reports it ----------------
 const quarters = ts => ts.flatMap(t => (t.amt === 2 ? [1, 1] : [t.amt]).map(amt => ({ letter: t.letter, amt })));
 {

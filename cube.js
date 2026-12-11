@@ -171,8 +171,10 @@ export function search(s, frame, cases, goal, pre = AUF, post = ['']) {
   return top;
 }
 
-let CT;
-function crossTable() {
+// the four white edges, tracked as where each one's white sticker is (one of 24 edge-sticker codes)
+let EM;
+function edgeMoves() {
+  if (EM) return EM;
   const E = PIECES.filter(p => p.length === 2).flat(), code = new Map(E.map((i, k) => [i, k]));
   const move = {};
   for (const f of FACES) for (const amt of [1, 2, 3]) {
@@ -180,8 +182,14 @@ function crossTable() {
     PERM[f][amt].forEach((src, j) => { dest[src] = j; });
     move[f + amt] = E.map(i => code.get(dest[i]));
   }
-  const enc = l => ((l[0] * 24 + l[1]) * 24 + l[2]) * 24 + l[3];
   const locate = s => [...'FRBL'].map(f => code.get(where(s, key('U' + f)).find(i => s[i] === 'U')));
+  return (EM = { code, move, locate });
+}
+
+let CT;
+function crossTable() {
+  const { move, locate } = edgeMoves();
+  const enc = l => ((l[0] * 24 + l[1]) * 24 + l[2]) * 24 + l[3];
   const dist = new Uint8Array(24 ** 4).fill(255);
   let frontier = [locate(SOLVED)];
   dist[enc(frontier[0])] = 0;
@@ -211,35 +219,39 @@ function crossTask(s) {
   };
 }
 
-function f2lTask(s) {
+// the pair for the slot that is front-right when held yellow top, cube face X in front (null if solved).
+// n = the F2L case it is in, pre = moves that first take a stuck piece out of another slot
+export function pairPlan(s, X) {
   const done = PAIRS.filter(xy => pairOk(s, xy));
   const keep = t => crossOk(t) && done.every(xy => pairOk(t, xy));
-  let top = null;
-  for (const X of 'FRBL') {
-    const frame = frameFor('D', X), xy = frame[2] + frame[1]; // cube faces at your front and right
-    if (pairOk(s, xy)) continue;
-    const [corner, edge] = slotPieces(xy), keys = [corner, edge].map(p => key(p.map(home)));
-    const inZone = t => keys.every((k, j) => { const p = where(t, k); return p === [corner, edge][j] || p.some(i => home(i) === 'D'); });
-    const open = Object.keys(EXTRACT).filter(k => !pairOk(s, frame[ix(k[0])] + frame[ix(k[1])]));
-    let pres = [''];
-    for (let depth = 0; depth < 3 && pres.length; depth++) {
-      let found = null;
-      for (const pre of pres) {
-        const t = apply(s, turnsOf(pre, frame));
-        if (!inZone(t)) continue;
-        const r = search(t, frame, F2L, u => keep(u) && pairOk(u, xy));
-        const alg = r && tidy(`${pre} ${r.alg}`);
-        if (r && (!found || htm(alg) < found.len)) found = { ...r, pre, alg, len: htm(alg) };
-      }
-      if (found) { if (!top || found.len < top.len) top = { ...found, frame, xy, keys }; break; }
-      pres = pres.flatMap(p => open.flatMap(k => EXTRACT[k].map(t => `${p} ${t}`.trim())));
+  const frame = frameFor('D', X), xy = frame[2] + frame[1]; // cube faces at your front and right
+  if (pairOk(s, xy)) return null;
+  const [corner, edge] = slotPieces(xy), keys = [corner, edge].map(p => key(p.map(home)));
+  const inZone = t => keys.every((k, j) => { const p = where(t, k); return p === [corner, edge][j] || p.some(i => home(i) === 'D'); });
+  const open = Object.keys(EXTRACT).filter(k => !pairOk(s, frame[ix(k[0])] + frame[ix(k[1])]));
+  let pres = [''];
+  for (let depth = 0; depth < 3 && pres.length; depth++) {
+    let found = null;
+    for (const pre of pres) {
+      const t = apply(s, turnsOf(pre, frame));
+      if (!inZone(t)) continue;
+      const r = search(t, frame, F2L, u => keep(u) && pairOk(u, xy));
+      const alg = r && tidy(`${pre} ${r.alg}`);
+      if (r && (!found || htm(alg) < found.len)) found = { ...r, pre, alg, len: htm(alg) };
     }
+    if (found) return { ...found, frame, xy, keys, goal: t => keep(t) && pairOk(t, xy) };
+    pres = pres.flatMap(p => open.flatMap(k => EXTRACT[k].map(t => `${p} ${t}`.trim())));
   }
+  return null;
+}
+
+function f2lTask(s) {
+  const top = [...'FRBL'].map(X => pairPlan(s, X)).reduce((a, b) => (b && (!a || b.len < a.len) ? b : a), null);
   if (!top) return null;
   return {
-    stage: 'f2l', title: `F2L · pair ${done.length + 1} of 4`, name: `F2L #${top.n}`, frame: top.frame, alg: top.alg, xy: top.xy,
+    stage: 'f2l', title: `F2L · pair ${PAIRS.filter(xy => pairOk(s, xy)).length + 1} of 4`, name: `F2L #${top.n}`, n: top.n, pre: top.pre,
+    frame: top.frame, alg: top.alg, xy: top.xy, focus: top.keys, goal: top.goal,
     note: top.pre ? 'A piece is stuck in another slot, so the first moves take it out.' : '',
-    focus: top.keys, goal: t => keep(t) && pairOk(t, top.xy),
   };
 }
 
@@ -265,6 +277,134 @@ export function nextTask(s, opts = {}) {
     : { stage: 'solved', title: 'Solved', name: 'Solved!', frame: YELLOW_TOP, alg: '', focus: [] };
   return t ?? { stage: 'stuck', title: 'No plan', name: "Can't find a plan from here", frame: YELLOW_TOP, alg: '', focus: [],
     note: "The cube's state looks impossible. Press Sync, or solve it and press “My cube is solved”." };
+}
+
+// ---- lessons: the beginner path, always held yellow on top --------------------------------------
+// Daisy -> white cross -> F2L -> yellow cross -> yellow face -> corners -> edges. The last four repeat
+// one alg, turning the top first so the shape is held the right way.
+const PETAL = [28, 30, 32, 34];                        // the edge stickers around the yellow centre
+const WHITE_EDGES = CROSS.map(p => key(p.map(home)));
+const LL_KEYS = LL.map(p => key(p.map(home)));
+export const petals = s => PETAL.filter(i => s[i] === 'U').length;
+export const crossCount = s => CROSS.filter(p => ok(s, p)).length;
+export const yellowEdges = s => PETAL.filter(i => s[i] === 'D').length;
+export const eoShape = s => { const n = yellowEdges(s); return n === 4 ? 'cross' : n === 0 ? 'dot' : (s[28] === 'D') === (s[34] === 'D') ? 'line' : 'L'; };
+export const yellowCorners = s => [27, 29, 33, 35].filter(i => s[i] === 'D').length;
+// LL pieces of one kind (3 corners, 2 edges) in place, after the best turn of the top
+export const llPlaced = (s, len) => Math.max(...[0, 1, 2, 3].map(amt => {
+  const t = apply(s, [{ letter: 'D', amt }]);
+  return LL.filter(p => p.length === len && ok(t, p)).length;
+}));
+
+const MOVES = [...'UFRLDB'].flatMap(f => [1, 3, 2].map(amt => ({ letter: f, amt })));
+// one more white edge up next to the yellow centre, keeping the petals you have (they may circle round)
+function daisyStep(s) {
+  const { code, move, locate } = edgeMoves(), frame = YELLOW_TOP, P = PETAL.map(i => code.get(i));
+  const up = l => l.map(k => P.includes(k)), had = up(locate(s)), n = had.filter(Boolean).length;
+  const good = l => { const u = up(l); return u.filter(Boolean).length > n && had.every((h, j) => !h || u[j]); };
+  const path = [];
+  const dfs = (l, d) => {
+    if (!d) return good(l) && l;
+    for (const m of MOVES) {
+      const last = path.at(-1)?.letter;
+      if (last === m.letter || (last && last === OPP[m.letter] && 'DLB'.includes(m.letter))) continue; // U D == D U: try one order
+      path.push(m);
+      const r = dfs(l.map(k => move[frame[ix(m.letter)] + m.amt][k]), d - 1);
+      if (r) return r;
+      path.pop();
+    }
+    return null;
+  };
+  for (let d = 1; d <= 7; d++) {
+    const l = dfs(locate(s), d);
+    if (!l) continue;
+    const edge = WHITE_EDGES[up(l).findIndex((u, j) => u && !had[j])];
+    return { kind: 'daisy', alg: path.map(fmt).join(' '), frame, edge, n: n + 1, focus: WHITE_EDGES, goal: t => petals(t) > n };
+  }
+  return null;
+}
+const OPP = { U: 'D', D: 'U', R: 'L', L: 'R', F: 'B', B: 'F' };
+
+// from a daisy: turn the top till a petal's side colour sits over its centre, then turn that side twice
+const TWICE = ['F2', 'R2', 'B2', 'L2'].map(alg => ({ alg }));
+function crossStep(s) {
+  const n = crossCount(s), r = search(s, YELLOW_TOP, TWICE, t => crossCount(t) > n && petals(t) + crossCount(t) === 4);
+  if (!r) return null;
+  const t = apply(s, turnsOf(r.alg, YELLOW_TOP)), edge = WHITE_EDGES.find((k, j) => ok(t, CROSS[j]) && !ok(s, CROSS[j]));
+  return { kind: 'cross', alg: r.alg, frame: YELLOW_TOP, edge, n: n + 1, focus: WHITE_EDGES, goal: t => crossCount(t) > n };
+}
+
+function f2lStep(s) {
+  const t = f2lTask(s);
+  return t && { ...t, kind: 'f2l' };
+}
+
+// the fewest goes of alg (each after turning the top) that reach goal; this step = the first go
+function repeatStep(s, alg, goal, max = 4) {
+  for (let k = 0; k <= max; k++) {
+    const pres = Array.from({ length: k }).reduce(acc => acc.flatMap(c => AUF.map(a => [...c, a])), [[]]);
+    let best = null;
+    for (const p of pres) for (const q of AUF) {
+      const full = tidy(`${p.map(a => `${a} ${alg}`).join(' ')} ${q}`);
+      if ((!best || htm(full) < best.len) && goal(apply(s, turnsOf(full, YELLOW_TOP)))) best = { len: htm(full), first: k ? tidy(`${p[0]} ${alg}`) : q };
+    }
+    if (best) return { kind: 'repeat', alg: best.first, frame: YELLOW_TOP, times: k, focus: LL_KEYS, goal };
+  }
+  return null;
+}
+
+export const LESSONS = [
+  { id: 'daisy', goal: s => petals(s) + crossCount(s) === 4, step: daisyStep },
+  { id: 'cross', goal: crossOk, step: crossStep },
+  { id: 'f2l', goal: f2lOk, step: f2lStep },
+  { id: 'ycross', alg: "F R U R' U' F'", goal: s => f2lOk(s) && eoOk(s) },
+  { id: 'yface', alg: "R U R' U R U2 R'", goal: s => f2lOk(s) && ollOk(s) },
+  { id: 'corners', alg: "R' F R' B2 R F' R' B2 R2", goal: s => f2lOk(s) && ollOk(s) && cornersOk(s) },
+  { id: 'edges', alg: "R U' R U R U R U' R' U' R2", goal: solved },
+];
+for (const L of LESSONS) L.step ??= s => repeatStep(s, L.alg, L.goal);
+// the next step for lesson k: the first lesson up to k whose goal isn't met yet does its step
+export function lessonStep(k, s) {
+  const j = LESSONS.findIndex((L, j) => j <= k && !L.goal(s));
+  return j < 0 ? null : { ...LESSONS[j].step(s), lesson: j };
+}
+
+// a sample cube for lesson k's demo: earlier lessons done, this one not, then its steps to the goal
+export function demo(k, n) {
+  if (LESSONS[k].id === 'f2l') { // case n (default 1), front-right slot, everything else solved
+    const c = F2L.find(c => c.n === (n ?? 1)), alg = close(c.alg);
+    return { start: apply(SOLVED, turnsOf(invert(alg), YELLOW_TOP)), steps: [{ kind: 'f2l', n: c.n, alg, frame: YELLOW_TOP, focus: WHITE_EDGES.concat(...slotKeys('FL')) }] };
+  }
+  for (;;) {
+    let s = apply(SOLVED, k < 3 ? scramble() : llDrill());
+    for (let g = 0; g < 30 && k && !LESSONS[k - 1].goal(s); g++) s = apply(s, turnsOf(...stepArgs(lessonStep(k - 1, s))));
+    if (LESSONS[k].goal(s) || (LESSONS[k].id === 'ycross' && eoShape(s) !== 'dot')) continue; // dot shows the whole story
+    const start = s, steps = [];
+    for (let st; (st = lessonStep(k, s)) && steps.length < 12;) { steps.push(st); s = apply(s, turnsOf(...stepArgs(st))); }
+    return { start, steps };
+  }
+}
+const stepArgs = st => [st.alg, st.frame];
+const slotKeys = xy => slotPieces(xy).map(p => key(p.map(home)));
+
+// moves that set up F2L case n on your cube: keeps the cross and finished pairs, uses a free slot
+export function caseSetup(s, n) {
+  if (!crossOk(s)) return null;
+  const X = [...'FRBL'].find(X => { const f = frameFor('D', X); return !pairOk(s, f[2] + f[1]); }) ?? 'F';
+  const frame = frameFor('D', X), xy = frame[2] + frame[1];
+  const c = F2L.find(c => c.n === n);
+  return { alg: tidy(`${pairPlan(s, X)?.alg ?? ''} ${invert(close(c.alg))} ${pick(AUF)}`), frame, xy };
+}
+
+// a scramble that practises lesson k and keeps what's before it, as far as it's already solved
+export function practice(k, s) {
+  const L = LESSONS[k];
+  if (k < 2) return scramble();
+  if (L.id === 'f2l') return f2lDrill();
+  for (;;) {
+    const alg = tidy(invert([0, 1, 2].map(() => `${pick(AUF)} ${L.alg}`).join(' ') + ` ${pick(AUF)}`));
+    if (!L.goal(apply(s, turnsOf(alg, YELLOW_TOP))) || !L.goal(s)) return alg;
+  }
 }
 
 // ---- following an alg on the real cube --------------------------------------------------

@@ -67,6 +67,24 @@
   .opts { color: var(--muted); font-size: 14px; gap: 14px; }
   form { display: flex; gap: 8px; }
   #typed { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+  [hidden] { display: none !important; }
+  #tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  #tabs button { font-size: 13px; padding: 5px 10px; border-radius: 999px; }
+  #tabs button.now { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #tabs button.done:not(.now) { color: var(--ok); }
+  #explain p { margin: 0 0 8px; }
+  #explain p:last-child { margin: 0; }
+  #progress { margin: 0; font-size: 17px; font-weight: 600; }
+  #progress.ok { color: var(--ok); }
+  #case-line { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #case-line code { font: 600 14px ui-monospace, Menlo, monospace; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 5px; }
+  #grid button { position: relative; padding: 7px 0; font: 600 13px ui-monospace, Menlo, monospace; overflow: hidden;
+    background: linear-gradient(to top, color-mix(in srgb, var(--ok) 30%, transparent) var(--p), var(--chip) var(--p)); }
+  #grid button.learned { background: var(--ok); border-color: var(--ok); color: #fff; }
+  #grid button.learned::after { content: "✓"; position: absolute; top: 0; right: 3px; font-size: 10px; }
+  #grid button.cur { box-shadow: 0 0 0 2px var(--accent); }
+  #grid button.sel { border-color: var(--ink); }
   details { font-size: 13px; color: var(--muted); }
   #log { max-height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
 </style>
@@ -78,7 +96,7 @@
 </head>
 <body>
 <header>
-  <h1>Cube Coach <small>CFOP with your GoCube</small></h1>
+  <h1>Cube Coach <small>learn to solve with your GoCube</small></h1>
   <div class="bar">
     <span id="status">Not connected</span>
     <button id="connect" class="primary">Connect GoCube</button>
@@ -91,7 +109,8 @@
 <main>
   <section class="card"><canvas id="view" aria-label="3D view of your cube"></canvas></section>
   <section class="card panel">
-    <ol id="steps">
+    <nav id="tabs"></nav>
+    <ol id="steps" class="solve">
       <li id="s-cross">Cross</li>
       <li id="s-f2l">F2L <span class="dots"><i></i><i></i><i></i><i></i></span></li>
       <li id="s-oll">OLL</li>
@@ -101,18 +120,37 @@
       <p class="stage" id="stage"></p>
       <h2 id="case"></h2>
     </div>
+    <div id="explain" class="learn"></div>
+    <p id="progress" class="learn"></p>
+    <div class="row learn">
+      <button id="demo-btn">▶ Watch demo</button>
+      <button id="help-btn">Show my moves</button>
+      <button id="practice-btn" title="Scrambles this stage, keeps what comes before it">Practice scramble</button>
+      <button id="next-lesson" class="primary">Next lesson →</button>
+    </div>
+    <div id="demo-bar" class="row">
+      <button id="d-restart" title="Start over">⏮</button>
+      <button id="d-back">◀ Back</button>
+      <button id="d-play">▶ Play</button>
+      <button id="d-next">Next ▶</button>
+      <button id="d-exit" class="primary">Try it on my cube</button>
+    </div>
     <div id="hold"></div>
     <p id="note"></p>
     <div id="alg"></div>
     <div id="next"><span id="move"></span><span id="desc"></span></div>
     <p id="hint"></p>
-    <div class="row">
+    <div id="cases" class="learn">
+      <p id="case-line"></p>
+      <div id="grid"></div>
+    </div>
+    <div class="row solve">
       <button id="scramble">Scramble</button>
       <button id="drill-f2l" title="Keeps your cross, scrambles the pairs">F2L practice</button>
       <button id="drill-ll" title="Keeps F2L, sets up a random OLL + PLL">Last-layer practice</button>
       <button id="replan" title="Plan again from the cube as it is now">Re-plan</button>
     </div>
-    <div class="row opts">
+    <div class="row opts solve">
       <label><input type="checkbox" id="oll2"> 2-look OLL</label>
       <label><input type="checkbox" id="pll2"> 2-look PLL</label>
     </div>
@@ -129,6 +167,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as C from './cube.js';
+import { F2L } from './algs.js';
 
 const $ = id => document.getElementById(id);
 const HEX = { U: '#f4f4f4', R: '#d7262d', F: '#12a150', D: '#ffd60a', L: '#ff7a00', B: '#1d5fd8' };
@@ -142,8 +181,11 @@ const opts = store.get('opts', { oll2: true, pll2: true });
 // gyro: q = latest sensor quaternion, axes = how the sensor sits in the cube (one-time setup),
 // cal = this session's calibration, setup = poses recorded so far while setting up, frame = how you hold it now
 const gyro = { q: null, axes: store.get('axes', null), cal: null, setup: null, frame: null };
-const holdFrame = () => (gyro.setup ? C.SETUP_POSES[gyro.setup.length] : track?.frame ?? task?.frame ?? C.YELLOW_TOP);
-const following = () => !!(gyro.cal && gyro.q && !gyro.setup);
+// lessons: mode = lesson index or 'solve'; help = moves shown; demo = sample cube being played
+let mode = store.get('mode', 0), help = false, demo = null, pendingSetup = null, f2lRun = null, sel = null;
+const lesson = () => (mode === 'solve' ? null : C.LESSONS[mode]);
+const holdFrame = () => (gyro.setup ? C.SETUP_POSES[gyro.setup.length] : demo ? demoFrame() : track?.frame ?? task?.frame ?? C.YELLOW_TOP);
+const following = () => !!(gyro.cal && gyro.q && !gyro.setup && !demo);
 
 // ---- 3D cube: stickers laid out in the cube frame; the model's rotation is how the cube is held ---------
 const canvas = $('view');
@@ -183,7 +225,7 @@ C.POS.forEach((p, i) => {
 });
 
 // the colours to show at the end of an animation; pieces outside the focus are dimmed
-const snapshot = () => ({ v: cube.slice(), focus: new Set(task?.focus ?? []) });
+const snapshot = () => ({ v: (demo ? demoState() : cube).slice(), focus: new Set((demo ? demoSeg()?.focus : task?.focus) ?? []) });
 const DIM = new THREE.Color(0x44444a);
 function paint({ v, focus }) {
   for (const g of cubies) {
@@ -274,7 +316,9 @@ function aimArrow() { // turn the ring about its axis so its open side faces awa
   g.quaternion.multiply(spinQ.setFromAxisAngle(Z, Math.atan2(cam.y, cam.x) - ARC / 2));
 }
 
-const CAM = { cross: [0.9, -1, 1], oll: [0.35, 1.7, 1], pll: [0.7, 1.05, 1] };
+const TOP = [0.35, 1.7, 1], LL = [0.7, 1.05, 1];
+const CAM = { cross: [0.9, -1, 1], oll: TOP, pll: LL, daisy: TOP, ycross: TOP, yface: TOP, corners: LL, edges: LL };
+const camKey = () => (demo || task?.stage !== 'scramble') && lesson() ? lesson().id : task?.stage;
 function aim(stage) { camera.position.set(...(CAM[stage] ?? [0.9, 0.95, 1])).setLength(12); camera.lookAt(0, 0, 0); controls.update(); }
 new ResizeObserver(() => {
   renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
@@ -314,23 +358,124 @@ function slotNote(frame) { // where the target slot is, as you hold the cube rig
   const at = Object.keys(SLOT_NAME).find(k => C.key(frame[C.FACES.indexOf(k[0])] + frame[C.FACES.indexOf(k[1])]) === C.key(task.xy));
   return `Target: the ${[...task.xy].map(f => C.COLOR[f]).join('–')} pair, into the ${SLOT_NAME[at]} slot.`;
 }
+// ---- lessons: copy -------------------------------------------------------------------------------
+const other = k => C.COLOR[[...k].find(c => c !== 'U')];
+const TEXT = {
+  daisy: { tab: 'Daisy', title: 'The daisy',
+    explain: `<p>Hold the cube with the <b>yellow centre on top</b>. A daisy is that yellow centre with the four <b>white edges</b> around it, white facing up, like petals.</p>
+      <p>Find a white edge and bring it up next to the yellow centre. If the spot it would land on already has a petal, <b>turn the top first</b> to make room, so you never knock a petal off.</p>
+      <p>Edge on the bottom, white facing down: free the spot above it, then turn that side twice. Edge in the middle layer: one turn of its side brings it up.</p>`,
+    progress: s => `🌼 ${C.petals(s)} of 4 petals` },
+  cross: { tab: 'White cross', title: 'White cross',
+    explain: `<p>Now move the petals to the bottom, one at a time. Turn the top until a petal's side colour sits <b>over the centre of the same colour</b> (red over red, say).</p>
+      <p>Then turn that side <b>twice</b>. The petal drops to the bottom with white facing down. Do all four, and turn the cube over: a white cross, with each edge matching its side centre.</p>`,
+    progress: s => `${C.crossCount(s)} of 4 white edges in place` },
+  f2l: { tab: 'F2L', title: 'First two layers',
+    explain: `<p>Each white corner goes in with the edge that shares its two side colours, as a pair, into the slot between those two centres. Keep yellow on top and hold the slot you're working on at <b>front-right</b>.</p>
+      <p>Wherever the pair sits is one of <b>41 cases</b>, each with its own short alg. The coach names the case on your cube. Solve it without help 3 times and it's learned; with <b>Show my moves</b> it counts a third.</p>`,
+    progress: s => (C.crossOk(s) ? `${C.PAIRS.filter(p => C.pairOk(s, p)).length} of 4 pairs in` : 'Cross first') },
+  ycross: { tab: 'Yellow cross', title: 'Yellow cross',
+    explain: `<p>Look at the top and ignore the corners. How many <b>yellow edges</b> face up? <b>Dot</b>: none. <b>L</b>: two next to each other, hold them at back and left. <b>Line</b>: two opposite, hold it left to right.</p>
+      <p>Then do <b>F R U R' U' F'</b>. A dot becomes an L, an L becomes a line, a line becomes the cross.</p>`,
+    progress: s => `Top: ${{ dot: 'dot', L: 'L shape', line: 'line', cross: 'yellow cross' }[C.eoShape(s)]}` },
+  yface: { tab: 'Yellow face', title: 'Yellow face',
+    explain: `<p>Make the whole top yellow with one alg, the <b>Sune: R U R' U R U2 R'</b>. Count the yellow corners on top.</p>
+      <p><b>One</b>: hold it at front-left. <b>None</b>: hold it so the front-left corner's yellow faces left. <b>Two</b>: hold it so the front-left corner's yellow faces you. Do the Sune, look again, repeat.</p>`,
+    progress: s => `${C.yellowCorners(s)} of 4 yellow corners up` },
+  corners: { tab: 'Corners', title: 'Last-layer corners',
+    explain: `<p>Now the top corners swap into place. Look at the sides of the top layer for <b>headlights</b>: two corners on one side showing the same colour.</p>
+      <p>Hold the headlights at the <b>back</b> and do <b>R' F R' B2 R F' R' B2 R2</b>. No headlights anywhere? Do it from any side, and they'll appear.</p>`,
+    progress: s => `${C.llPlaced(s, 3)} of 4 corners in place` },
+  edges: { tab: 'Edges', title: 'Last-layer edges',
+    explain: `<p>Last step. If one side of the top layer is already complete, hold it at the <b>back</b>. Do <b>R U' R U R U R U' R' U' R2</b>, look again, and repeat if needed.</p>
+      <p>No complete side? Do it once from anywhere first. Then turn the top to finish.</p>`,
+    progress: s => `${C.llPlaced(s, 2)} of 4 edges in place` },
+};
+function caption(st) {
+  if (!st?.kind) return '';
+  const first = st.lesson < mode ? `First, ${TEXT[C.LESSONS[st.lesson].id].title.toLowerCase()}. ` : '';
+  return first + {
+    daisy: () => `Petal ${st.n} of 4: bring the white–${other(st.edge)} edge up next to the yellow centre, white facing up.`,
+    cross: () => `Turn the top until the white–${other(st.edge)} petal sits over the ${other(st.edge)} centre, then turn that side twice.`,
+    f2l: () => `Case #${st.n}.${st.pre ? ' A piece is stuck in another slot: the first moves take it out.' : ''}`,
+    repeat: () => (st.times ? `${/^U/.test(st.alg) ? 'Turn the top to hold it the right way' : "It's held the right way already"}, then the alg. ${st.times === 1 ? 'Last go!' : `${st.times} goes to finish.`}` : 'Turn the top to finish.'),
+  }[st.kind]();
+}
+const NAME = { daisy: st => `Petal ${st.n}`, cross: st => `White edge ${st.n}`, f2l: st => `Case #${st.n}`, repeat: () => 'That go' };
+
+// ---- lesson panel --------------------------------------------------------------------------------
+const pts = () => store.get('f2l', {}); // F2L case -> thirds of a point; 9 = learned
+const learned = () => F2L.filter(c => (pts()[c.n] ?? 0) >= 9).length;
+const thirds = p => (p >= 9 ? 'learned ✓' : `${Math.floor(p / 3) || (p % 3 ? '' : '0')}${['', '⅓', '⅔'][p % 3]} of 3 points`);
+function renderTabs() {
+  const done = store.get('done', []);
+  $('tabs').replaceChildren(...[...C.LESSONS.keys(), 'solve'].map(k => {
+    const b = document.createElement('button'), id = C.LESSONS[k]?.id;
+    b.textContent = k === 'solve' ? 'Solve' : `${done.includes(id) ? '✓' : k + 1} ${TEXT[id].tab}${id === 'f2l' ? ` ${learned()}/41` : ''}`;
+    b.className = `${k === mode ? 'now' : ''}${done.includes(id) ? ' done' : ''}`;
+    b.onclick = () => setMode(k);
+    return b;
+  }));
+}
+function renderCases() {
+  const p = pts(), cur = task?.kind === 'f2l' && !task.pre ? task.n : null, n = sel ?? cur;
+  $('grid').replaceChildren(...F2L.map(c => {
+    const b = document.createElement('button'), v = p[c.n] ?? 0;
+    b.textContent = c.n;
+    b.className = [v >= 9 && 'learned', c.n === cur && 'cur', c.n === sel && 'sel'].filter(Boolean).join(' ');
+    b.style.setProperty('--p', `${v / 9 * 100}%`);
+    b.title = `Case #${c.n}: ${thirds(v)}`;
+    b.onclick = () => { sel = sel === c.n ? null : c.n; refresh(); };
+    return b;
+  }));
+  $('case-line').innerHTML = n ? `<b>Case #${n}${n === cur ? ' (on your cube)' : ''}</b> <code>${F2L.find(c => c.n === n).alg}</code> <span>${thirds(p[n] ?? 0)}</span>
+    <button data-act="demo">▶ Demo</button>${n === cur ? '' : '<button data-act="setup">Set up on my cube</button>'}`
+    : 'Tap a case to watch it or set it up on your cube.';
+}
 let shownFrame;
 function refresh() {
-  const frame = holdFrame();
-  $('stage').textContent = gyro.setup ? 'Orientation setup' : task.title;
-  $('case').textContent = gyro.setup ? `Pose ${gyro.setup.length + 1} of 4` : task.name;
+  const frame = holdFrame(), L = lesson(), T = L && TEXT[L.id], seg = demo && demoSeg();
+  renderTabs();
+  for (const el of document.querySelectorAll('.learn')) el.hidden = !L;
+  for (const el of document.querySelectorAll('.solve')) el.hidden = !!L;
+  $('demo-bar').hidden = !demo;
+  document.querySelector('.row.learn').hidden = !L || !!demo;
+  $('cases').hidden = L?.id !== 'f2l' || !!demo;
+  if (gyro.setup) { $('stage').textContent = 'Orientation setup'; $('case').textContent = `Pose ${gyro.setup.length + 1} of 4`; }
+  else if (L) {
+    $('stage').textContent = `Lesson ${mode + 1} of ${C.LESSONS.length}${demo ? ' · demo' : task.stage === 'scramble' ? ` · ${task.title}` : ''}`;
+    $('case').textContent = T.title;
+  } else { $('stage').textContent = task.title; $('case').textContent = task.name; }
+  if (L) {
+    if ($('explain').dataset.id !== L.id) { $('explain').innerHTML = T.explain; $('explain').dataset.id = L.id; }
+    const s = demo ? demoState() : cube, prev = C.LESSONS[mode - 1];
+    $('progress').textContent = L.goal(s) ? `✓ ${T.title} done` : prev && !prev.goal(s) ? `${T.progress(s)} · ${TEXT[prev.id].title.toLowerCase()} first` : T.progress(s);
+    $('progress').className = L.goal(s) ? 'ok' : '';
+    $('help-btn').textContent = help ? 'Hide moves' : 'Show my moves';
+    $('help-btn').hidden = !task.alg || task.stage === 'scramble';
+    $('next-lesson').hidden = !(task.stage === 'done' && C.LESSONS[mode + 1]);
+    if (L.id === 'f2l') renderCases();
+  }
   renderHold();
   if (shownFrame && shownFrame !== frame) { $('hold').classList.remove('flash'); void $('hold').offsetWidth; $('hold').classList.add('flash'); }
   shownFrame = frame;
+  const doneNote = task.stage !== 'done' ? '' : L && !store.get('done', []).includes(L.id) ? 'Your cube is already past this step. Press Practice scramble to mix it up, or Watch demo first.'
+    : (C.LESSONS[mode + 1] ? `Next: ${TEXT[C.LESSONS[mode + 1].id].title}. Or Practice scramble to go again.` : 'Your cube is solved! 🎉 Practice scramble to go again.');
   $('note').textContent = gyro.setup ? 'Once only, so the screen can follow your cube: hold it exactly like the picture, keep it still, press Space. Four poses.'
-    : [slotNote(frame), task.note].filter(Boolean).join(' ');
-  $('alg').replaceChildren(...(gyro.setup ? [] : track?.steps ?? []).map((st, k) => {
+    : demo ? (demo.pos === demo.moves.length - 1 ? `✓ ${T.title} done. Now try it on your cube.` : caption(seg)) : [slotNote(frame), task.note, doneNote].filter(Boolean).join(' ');
+  const moves = !gyro.setup && (!L || help || demo || task.stage === 'scramble');
+  // the alg being followed: the demo's current step, or your cube's tracker
+  const chips = !moves ? [] : demo ? demo.moves.map((m, k) => ({ ...m, k })).filter(m => m.seg === seg)
+    .map(m => ({ t: m.mv.t, rot: !m.mv.turns.length, done: m.k <= demo.pos, now: m.k === demo.pos + 1 }))
+    : (track?.steps ?? []).map((st, k) => ({ t: st.t, rot: !st.turns.length, done: k <= track.pos, now: k === track.pos + 1 }));
+  $('alg').replaceChildren(...chips.map(c => {
     const el = document.createElement('span');
-    el.className = `mv${k <= track.pos ? ' done' : k === track.pos + 1 ? ' now' : ''}${st.turns.length ? '' : ' rot'}`;
-    el.textContent = st.t;
+    el.className = `mv${c.done ? ' done' : c.now ? ' now' : ''}${c.rot ? ' rot' : ''}`;
+    el.textContent = c.t;
     return el;
   }));
-  const off = !gyro.setup && track?.off.length ? C.parse(track.undo())[0] : null, nx = gyro.setup ? null : off ?? track?.next;
+  const off = moves && !demo && track?.off.length ? C.parse(track.undo())[0] : null;
+  const nx = !moves ? null : demo ? demo.moves[demo.pos + 1]?.mv : off ?? track?.next;
   $('move').textContent = nx ? nx.t ?? C.fmt(nx) : '';
   $('desc').textContent = nx ? describe(nx) : '';
   $('hint').textContent = off ? `Oops! Undo with ${track.undo()}` : note;
@@ -350,45 +495,146 @@ function refresh() {
 
 // ---- coaching ------------------------------------------------------------------------------------
 let aimed;
+function lessonTask() {
+  const L = lesson(), Y = C.YELLOW_TOP;
+  if (L.goal(cube)) return { stage: 'done', frame: Y, alg: '', focus: [] };
+  const st = C.lessonStep(mode, cube);
+  if (st.alg === undefined) return { stage: 'stuck', frame: Y, alg: '', focus: [], note: "Can't find a plan from here. Press Sync, or Practice scramble to start over." };
+  return { ...st, stage: st.stage ?? 'lesson', name: NAME[st.kind](st), note: caption(st) };
+}
 function replan(msg = '') {
-  task = C.nextTask(cube, opts);
+  task = lesson() ? lessonTask() : C.nextTask(cube, opts);
   track = task.alg ? new C.Tracker(task.alg, task.frame, cube) : null;
   note = task.stage === 'solved' && msg ? '🎉 Solved! Scramble again, or practice F2L or the last layer.' : msg;
-  if (task.stage !== aimed) { aim(task.stage); aimed = task.stage; }
+  if (lesson()?.id === 'f2l' && !f2lRun) startRun();
+  if (camKey() !== aimed) { aim(camKey()); aimed = camKey(); }
 }
 function progress(m) {
   if (!track) return replan();
+  if (lesson() && !help && task.stage !== 'scramble') return replan(); // learning: plan afresh each turn, moves stay hidden
   const st = track.update(cube, m);
-  if (track.done) return replan(task.stage === 'scramble' ? '✓ Scrambled. Let’s solve it!' : `✓ ${task.name} done`);
+  if (track.done) return replan(task.doneMsg ?? `✓ ${task.name} done`);
   if (st === 'off' && track.off.length > 3) return replan('New plan from where your cube is now.');
   if (st !== 'ok' && task.goal?.(cube)) return replan(`✓ ${task.name}: done your own way`);
 }
+// F2L: which case each unsolved pair is in, counted from the last pair you put in
+function startRun() {
+  const cases = {};
+  for (const X of 'FRBL') { const r = C.pairPlan(cube, X); if (r && !r.pre) cases[C.key(r.xy)] = { n: r.n, len: r.len }; }
+  f2lRun = { cases, turns: 0, last: null, helped: help, kept: C.PAIRS.filter(p => C.pairOk(cube, p)).map(C.key) };
+}
+function f2lTurn(m) {
+  const r = f2lRun;
+  if (m.letter !== r.last) r.turns++;
+  r.last = m.letter;
+  r.helped ||= help;
+  const xy = C.PAIRS.map(C.key).find(p => C.pairOk(cube, p) && !r.kept.includes(p));
+  if (!xy || !C.crossOk(cube) || !r.kept.every(p => C.pairOk(cube, p))) return;
+  const c = r.cases[xy];
+  if (c) {
+    const p = pts(), was = p[c.n] ?? 0, clean = !r.helped && r.turns <= c.len + 2;
+    p[c.n] = was + (clean ? 3 : 1);
+    store.set('f2l', p);
+    note = clean ? `✓ Case #${c.n}, clean! ${thirds(p[c.n])}.`
+      : `✓ Case #${c.n}${r.helped ? ' with help' : ` in ${r.turns} moves (its alg takes ${c.len})`}: a third of a point. ${thirds(p[c.n])}.`;
+    if (was < 9 && p[c.n] >= 9) note = `🎉 Case #${c.n} learned!`;
+  }
+  help = false;
+  replan(note);
+  startRun();
+}
 function onTurn(m) { // one cube-frame quarter turn, from the cube or typed
+  const before = cube;
   cube = C.apply(cube, [m]);
   note = '';
   progress(m);
-  spin(m.letter, m.amt === 3 ? -1 : 1, snapshot());
+  const L = lesson();
+  if (L && task.stage !== 'scramble') {
+    if (L.id === 'f2l' && f2lRun) f2lTurn(m);
+    if (!L.goal(before) && L.goal(cube)) {
+      const done = store.get('done', []);
+      if (!done.includes(L.id)) store.set('done', [...done, L.id]);
+      note = [L.id === 'f2l' && note, `✓ ${TEXT[L.id].title} done!`].filter(Boolean).join(' '); // keep the case credit
+      help = false;
+    }
+    if (pendingSetup && C.crossOk(cube)) setupCase(pendingSetup);
+  }
+  if (!demo) spin(m.letter, m.amt === 3 ? -1 : 1, snapshot());
   refresh();
 }
-function follow(kind) {
-  const [title, alg, frame, msg] = {
-    scramble: ['Scramble', C.scramble(), C.HOME, 'Follow the moves, then the coach takes over.'],
-    f2l: ['F2L practice', C.f2lDrill(), C.YELLOW_TOP, C.crossOk(cube) ? 'Keeps your cross, scrambles the pairs.' : 'Tip: this keeps whatever cross you have; solve it first.'],
-    ll: ['Last-layer practice', C.llDrill(), C.YELLOW_TOP, C.f2lOk(cube) ? 'Sets up a random OLL + PLL.' : 'Tip: works best with F2L solved.'],
-  }[kind];
-  task = { stage: 'scramble', title, name: 'Follow these moves', frame, alg, focus: [] };
+function follow(title, alg, frame, msg, doneMsg) {
+  if (demo) exitDemo();
+  task = { stage: 'scramble', title, name: 'Follow these moves', frame, alg, focus: [], doneMsg };
   track = new C.Tracker(alg, frame, cube);
   note = msg;
+  f2lRun = null;
   if (aimed !== 'scramble') { aim('scramble'); aimed = 'scramble'; }
+  paint(snapshot());
+  refresh();
+}
+function setupCase(n) {
+  const set = C.caseSetup(cube, n);
+  if (!set) { pendingSetup = n; help = true; replan(`Cross first (moves below), then case #${n} gets set up.`); return refresh(); }
+  pendingSetup = null; help = false; sel = null;
+  follow(`Set up case #${n}`, set.alg, set.frame, `These moves set up case #${n}. Then solve it yourself.`, `✓ Case #${n} is set up. Your turn: solve it!`);
+}
+function practice() {
+  const k = mode, Y = C.YELLOW_TOP;
+  follow('Practice scramble', C.practice(k, cube), k < 2 ? C.HOME : Y, 'Follow these moves to mix up this stage.', '✓ Mixed up. Your turn!');
+}
+function setMode(k) {
+  if (demo) exitDemo();
+  mode = k; store.set('mode', k);
+  help = false; pendingSetup = null; sel = null; f2lRun = null;
+  replan();
   paint(snapshot());
   refresh();
 }
 function setCube(s, msg) {
   cube = s;
+  f2lRun = null;
   replan(msg);
   paint(snapshot());
   refresh();
 }
+
+// ---- demo: the lesson played on a sample cube, a move at a time ------------------------------------
+const demoState = () => (demo.pos < 0 ? demo.start : demo.moves[demo.pos].state);
+const demoSeg = () => (demo.moves[demo.pos + 1] ?? demo.moves[demo.pos])?.seg;
+function demoFrame() { // how to hold it for the next move
+  const m = demo.moves, i = demo.pos + 1;
+  if (i >= m.length) return m.at(-1).mv.frame;
+  return i === 0 || m[i].seg !== m[i - 1].seg ? m[i].seg.frame : m[i - 1].mv.frame;
+}
+function jump() { queue.length = 0; if (anim) settle(anim); anim = null; paint(snapshot()); }
+function startDemo(n) {
+  stopPlay();
+  const d = C.demo(mode, n);
+  let s = d.start;
+  demo = { start: d.start, pos: -1, moves: d.steps.flatMap(seg => C.compile(seg.alg, seg.frame).map(mv => ({ seg, mv, state: (s = C.apply(s, mv.turns)) }))) };
+  aim(camKey()); aimed = camKey();
+  jump();
+  refresh();
+}
+function demoNext() {
+  if (!demo || demo.pos >= demo.moves.length - 1) return stopPlay();
+  let s = demoState();
+  const { mv } = demo.moves[++demo.pos];
+  mv.turns.forEach((t, j) => {
+    s = C.apply(s, [t]);
+    spin(t.letter, t.amt === 3 ? -1 : t.amt, j === mv.turns.length - 1 ? snapshot() : { ...snapshot(), v: s.slice() });
+  });
+  refresh();
+}
+function demoBack() { if (demo?.pos >= 0) { stopPlay(); demo.pos--; jump(); refresh(); } }
+function stopPlay() { if (demo?.timer) { clearInterval(demo.timer); demo.timer = null; } $('d-play').textContent = '▶ Play'; }
+function play() {
+  if (demo.timer) return stopPlay();
+  if (demo.pos >= demo.moves.length - 1) { demo.pos = -1; jump(); }
+  demo.timer = setInterval(demoNext, 700);
+  $('d-play').textContent = '⏸ Pause';
+}
+function exitDemo() { stopPlay(); demo = null; aim(camKey()); aimed = camKey(); jump(); refresh(); }
 
 // ---- orientation: one-time 4-pose setup, then one pose per session to line the screen up with you -------
 function calibrate() {
@@ -525,9 +771,20 @@ $('imu').onclick = async () => {
 $('save-log').onclick = () => Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([traced.join('\n') + '\n'])), download: 'cube.log' }).click();
 $('sync').onclick = () => (rx ? send(C.GOCUBE.getState) : setCube(cube, 'Not connected: re-planned from the on-screen cube.'));
 $('reset').onclick = async () => { await send(C.GOCUBE.resetSolved); setCube(C.SOLVED.slice(), 'Reset to solved.'); };
-$('scramble').onclick = () => follow('scramble');
-$('drill-f2l').onclick = () => follow('f2l');
-$('drill-ll').onclick = () => follow('ll');
+$('scramble').onclick = () => follow('Scramble', C.scramble(), C.HOME, 'Follow the moves, then the coach takes over.', '✓ Scrambled. Let’s solve it!');
+$('drill-f2l').onclick = () => follow('F2L practice', C.f2lDrill(), C.YELLOW_TOP, C.crossOk(cube) ? 'Keeps your cross, scrambles the pairs.' : 'Tip: this keeps whatever cross you have; solve it first.', '✓ Scrambled. Let’s solve it!');
+$('drill-ll').onclick = () => follow('Last-layer practice', C.llDrill(), C.YELLOW_TOP, C.f2lOk(cube) ? 'Sets up a random OLL + PLL.' : 'Tip: works best with F2L solved.', '✓ Scrambled. Let’s solve it!');
+$('demo-btn').onclick = () => startDemo(lesson()?.id === 'f2l' ? sel ?? (task.kind === 'f2l' && !task.pre ? task.n : undefined) : undefined);
+$('help-btn').onclick = () => { help = !help; if (f2lRun && help) f2lRun.helped = true; replan(note); refresh(); };
+$('practice-btn').onclick = practice;
+$('next-lesson').onclick = () => setMode(mode + 1);
+$('case-line').onclick = e => { const a = e.target.dataset.act, n = sel ?? task.n; if (a === 'demo') startDemo(n); if (a === 'setup') setupCase(n); };
+$('d-restart').onclick = () => { stopPlay(); demo.pos = -1; jump(); refresh(); };
+$('d-back').onclick = demoBack;
+$('d-next').onclick = () => { stopPlay(); demoNext(); };
+$('d-play').onclick = play;
+$('d-exit').onclick = exitDemo;
+document.addEventListener('keydown', e => { if (demo && e.target !== $('typed') && e.key === 'ArrowRight') demoNext(); if (demo && e.target !== $('typed') && e.key === 'ArrowLeft') demoBack(); });
 $('replan').onclick = () => setCube(cube, 'Re-planned.');
 for (const k of ['oll2', 'pll2']) {
   $(k).checked = opts[k];
@@ -544,6 +801,7 @@ $('typeForm').onsubmit = e => {
 };
 window.coach = { onBytes, onOrientation, calibrate, gyro, model }; // for poking at it from the console
 
+if (mode !== 'solve' && !C.LESSONS[mode]) mode = 0;
 replan();
 note = 'Connect your GoCube (twist a face to wake it, close the GoCube phone app), or type moves below to try it without the cube.';
 paint(snapshot());
