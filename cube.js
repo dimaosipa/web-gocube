@@ -245,8 +245,9 @@ export function pairPlan(s, X) {
   return null;
 }
 
-function f2lTask(s) {
-  const top = [...'FRBL'].map(X => pairPlan(s, X)).reduce((a, b) => (b && (!a || b.len < a.len) ? b : a), null);
+// prefer = cube face in front for a pair you're already working on: stick with it till it's in
+function f2lTask(s, prefer) {
+  const top = (prefer && pairPlan(s, prefer)) || [...'FRBL'].map(X => pairPlan(s, X)).reduce((a, b) => (b && (!a || b.len < a.len) ? b : a), null);
   if (!top) return null;
   return {
     stage: 'f2l', title: `F2L · pair ${PAIRS.filter(xy => pairOk(s, xy)).length + 1} of 4`, name: `F2L #${top.n}`, n: top.n, pre: top.pre,
@@ -334,8 +335,8 @@ function crossStep(s) {
   return { kind: 'cross', alg: r.alg, frame: YELLOW_TOP, edge, n: n + 1, focus: WHITE_EDGES, goal: t => crossCount(t) > n };
 }
 
-function f2lStep(s) {
-  const t = f2lTask(s);
+function f2lStep(s, prefer) {
+  const t = f2lTask(s, prefer);
   return t && { ...t, kind: 'f2l' };
 }
 
@@ -364,16 +365,16 @@ export const LESSONS = [
 ];
 for (const L of LESSONS) L.step ??= s => repeatStep(s, L.alg, L.goal);
 // the next step for lesson k: the first lesson up to k whose goal isn't met yet does its step
-export function lessonStep(k, s) {
+export function lessonStep(k, s, prefer) {
   const j = LESSONS.findIndex((L, j) => j <= k && !L.goal(s));
-  return j < 0 ? null : { ...LESSONS[j].step(s), lesson: j };
+  return j < 0 ? null : { ...LESSONS[j].step(s, prefer), lesson: j };
 }
 
 // a sample cube for lesson k's demo: earlier lessons done, this one not, then its steps to the goal
 export function demo(k, n) {
   if (LESSONS[k].id === 'f2l') { // case n (default 1), front-right slot, everything else solved
     const c = F2L.find(c => c.n === (n ?? 1)), alg = close(c.alg);
-    return { start: apply(SOLVED, turnsOf(invert(alg), YELLOW_TOP)), steps: [{ kind: 'f2l', n: c.n, alg, frame: YELLOW_TOP, focus: WHITE_EDGES.concat(...slotKeys('FL')) }] };
+    return { start: apply(SOLVED, turnsOf(invert(alg), YELLOW_TOP)), steps: [{ kind: 'f2l', n: c.n, alg, frame: YELLOW_TOP, xy: 'FL', focus: WHITE_EDGES.concat(...slotKeys('FL')) }] };
   }
   for (;;) {
     let s = apply(SOLVED, k < 3 ? scramble() : llDrill());
@@ -385,6 +386,23 @@ export function demo(k, n) {
   }
 }
 const stepArgs = st => [st.alg, st.frame];
+// one F2L pair in three steps you can see, like the daisy's petals (slot = front-right holding cube face X in front):
+// free = corner and edge both in the top layer, paired = side by side with colours matching (or a 3-4 move
+// insert from here), done = in the slot
+const normal = i => POS[i].map(v => (Math.abs(v) === 3 ? Math.sign(v) : 0)).join();
+const BASIC = F2L.filter(c => c.n <= 4);
+export function pairSteps(s, X) {
+  const frame = frameFor('D', X), xy = frame[2] + frame[1];
+  if (pairOk(s, xy)) return { free: true, paired: true, done: true };
+  const [c, e] = slotPieces(xy).map(p => where(s, key(p.map(home))));
+  const done = PAIRS.filter(p => pairOk(s, p)), keep = t => crossOk(t) && done.every(p => pairOk(t, p));
+  const ready = !!search(s, frame, BASIC, t => keep(t) && pairOk(t, xy));
+  const top = p => cubieOf(POS[p[0]])[1] === -1;  // yellow-top layer = cube D layer
+  const [pc, pe] = [c, e].map(p => cubieOf(POS[p[0]]));
+  const touching = top(c) && top(e) && pc.reduce((a, v, k) => a + Math.abs(v - pe[k]), 0) === 1;
+  const joined = touching && c.every(i => e.every(j => normal(i) !== normal(j) || s[i] === s[j]));
+  return { free: ready || (top(c) && top(e)), paired: ready || joined, done: false, ready, joined };
+}
 const slotKeys = xy => slotPieces(xy).map(p => key(p.map(home)));
 
 // moves that set up F2L case n on your cube: keeps the cross and finished pairs, uses a free slot

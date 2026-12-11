@@ -151,6 +151,19 @@ for (const id of ['ycross', 'yface', 'corners', 'edges']) { // practice keeps ea
   assert.ok(!C.LESSONS[L(id)].goal(t) && (L(id) === 3 || C.LESSONS[L(id) - 1].goal(t)), `practice ${id}`);
 }
 
+// F2L pair steps: a joined pair (side by side, colours matching) always goes in with a 3-4 move basic insert
+{
+  let joined = 0;
+  for (const s of f2lStates) {
+    const st = C.pairSteps(s, 'F');
+    if (st.done) continue;
+    if (st.joined) joined++;
+    assert.ok(!st.joined || st.ready, 'joined pair that a basic insert misses');
+  }
+  assert.ok(joined > 4, `only ${joined} paired states`);
+  assert.ok(C.pairSteps(SOLVED, 'F').done);
+}
+
 // ---- tracker: follow an alg quarter turn by quarter turn, like the cube reports it ----------------
 const quarters = ts => ts.flatMap(t => (t.amt === 2 ? [1, 1] : [t.amt]).map(amt => ({ letter: t.letter, amt })));
 {

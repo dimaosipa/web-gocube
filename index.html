@@ -76,15 +76,29 @@
   #explain p:last-child { margin: 0; }
   #progress { margin: 0; font-size: 17px; font-weight: 600; }
   #progress.ok { color: var(--ok); }
-  #case-line { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #case-line code { font: 600 14px ui-monospace, Menlo, monospace; }
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 5px; }
-  #grid button { position: relative; padding: 7px 0; font: 600 13px ui-monospace, Menlo, monospace; overflow: hidden;
-    background: linear-gradient(to top, color-mix(in srgb, var(--ok) 30%, transparent) var(--p), var(--chip) var(--p)); }
-  #grid button.learned { background: var(--ok); border-color: var(--ok); color: #fff; }
-  #grid button.learned::after { content: "✓"; position: absolute; top: 0; right: 3px; font-size: 10px; }
-  #grid button.cur { box-shadow: 0 0 0 2px var(--accent); }
-  #grid button.sel { border-color: var(--ink); }
+  #pair-steps p { margin: 0 0 6px; font-weight: 600; }
+  #pair-steps p small { color: var(--muted); font-weight: 500; }
+  #pair-steps label { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; color: var(--muted); }
+  #pair-steps label.now { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); font-weight: 600; }
+  #pair-steps label.ok { color: var(--ok); }
+  #pair-steps input { accent-color: var(--ok); width: 18px; height: 18px; margin: 0; pointer-events: none; flex: none; }
+  #goal { border: 1.5px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  #goal .stage { color: var(--accent); }
+  #goal h3 { margin: 0; font-size: 20px; }
+  #goal .done-all { color: var(--ok); }
+  code { font: 600 14px ui-monospace, Menlo, monospace; }
+  .pts { display: inline-flex; gap: 3px; vertical-align: -1px; }
+  .pts i { width: 14px; height: 8px; border-radius: 3px; background: linear-gradient(to right, var(--ok) var(--f), var(--line) var(--f)); }
+  #list { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  #list label { display: grid; grid-template-columns: auto 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #list label:last-child { border-bottom: 0; }
+  #list label:hover { background: var(--chip); }
+  #list label.goal { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #list label.learned code { color: var(--muted); }
+  #list input { accent-color: var(--ok); width: 17px; height: 17px; margin: 0; pointer-events: none; }
+  #list b { font: 600 13px ui-monospace, Menlo, monospace; color: var(--muted); }
+  #list code { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
   details { font-size: 13px; color: var(--muted); }
   #log { max-height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
 </style>
@@ -123,12 +137,14 @@
     </div>
     <div id="explain" class="learn"></div>
     <p id="progress" class="learn"></p>
+    <div id="pair-steps"></div>
     <div class="row learn">
       <button id="demo-btn">▶ Watch demo</button>
       <button id="help-btn">Show my moves</button>
       <button id="practice-btn" title="Scrambles this stage, keeps what comes before it">Practice scramble</button>
       <button id="next-lesson" class="primary">Next lesson →</button>
     </div>
+    <div id="goal" class="learn"></div>
     <div id="demo-bar" class="row">
       <button id="d-restart" title="Start over">⏮</button>
       <button id="d-back">◀ Back</button>
@@ -141,10 +157,7 @@
     <div id="alg"></div>
     <div id="next"><span id="move"></span><span id="desc"></span></div>
     <p id="hint"></p>
-    <div id="cases" class="learn">
-      <p id="case-line"></p>
-      <div id="grid"></div>
-    </div>
+    <div id="list" class="learn"></div>
     <div class="row solve">
       <button id="scramble">Scramble</button>
       <button id="drill-f2l" title="Keeps your cross, scrambles the pairs">F2L practice</button>
@@ -182,7 +195,8 @@ const opts = store.get('opts', { oll2: true, pll2: true });
 // cal = this session's calibration, setup = poses recorded so far while setting up, frame = how you hold it now
 const gyro = { q: null, axes: store.get('axes2', null), cal: null, setup: null, frame: null };
 // lessons: mode = lesson index or 'solve'; help = moves shown; demo = sample cube being played
-let mode = store.get('mode', 0), help = false, demo = null, pendingSetup = null, f2lRun = null, sel = null;
+let f2lX = null; // cube face in front for the F2L pair you're on
+let mode = store.get('mode', 0), help = false, demo = null, pendingSetup = null, f2lRun = null, sel = store.get('goal', null);
 const lesson = () => (mode === 'solve' ? null : C.LESSONS[mode]);
 const holdFrame = () => (gyro.setup ? C.SETUP_POSES[gyro.setup.length] : demo ? demoFrame() : track?.frame ?? task?.frame ?? C.YELLOW_TOP);
 const following = () => !!(gyro.cal && gyro.q && !gyro.setup && !demo);
@@ -371,8 +385,7 @@ const TEXT = {
       <p>Then turn that side <b>twice</b>. The petal drops to the bottom with white facing down. Do all four, and turn the cube over: a white cross, with each edge matching its side centre.</p>`,
     progress: s => `${C.crossCount(s)} of 4 white edges in place` },
   f2l: { tab: 'F2L', title: 'First two layers',
-    explain: `<p>Each white corner goes in with the edge that shares its two side colours, as a pair, into the slot between those two centres. Keep yellow on top and hold the slot you're working on at <b>front-right</b>.</p>
-      <p>Wherever the pair sits is one of <b>41 cases</b>, each with its own short alg. The coach names the case on your cube. Solve it without help 3 times and it's learned; with <b>Show my moves</b> it counts a third.</p>`,
+    explain: `<p>Each white corner goes in with the edge that has its two side colours. Do one pair at a time, yellow on top, the pair's slot at <b>front-right</b>. Three steps, ticked off below as you go.</p>`,
     progress: s => (C.crossOk(s) ? `${C.PAIRS.filter(p => C.pairOk(s, p)).length} of 4 pairs in` : 'Cross first') },
   ycross: { tab: 'Yellow cross', title: 'Yellow cross',
     explain: `<p>Look at the top and ignore the corners. How many <b>yellow edges</b> face up? <b>Dot</b>: none. <b>L</b>: two next to each other, hold them at back and left. <b>Line</b>: two opposite, hold it left to right.</p>
@@ -403,6 +416,24 @@ function caption(st) {
 }
 const NAME = { daisy: st => `Petal ${st.n}`, cross: st => `White edge ${st.n}`, f2l: st => `Case #${st.n}`, repeat: () => 'That go' };
 
+// F2L: one pair as three steps, ticked live like the daisy's petals
+const PAIR_STEPS = [
+  ['free', 'Get the corner and edge into the top layer'],
+  ['paired', 'Pair them up: side by side, colours matching'],
+  ['done', 'Turn the top so the pair is over its slot, then put it in'],
+];
+// ticks stick for the pair you're on: pairing (R U R') briefly lifts the corner out of the top layer
+const reached = { real: null, demo: null };
+function pairView(s, st, memo) { // st = an f2l step (frame, xy, n)
+  const live = C.pairSteps(s, st.frame[2]), lead = PAIR_STEPS.findIndex(([k]) => !live[k]);
+  if (reached[memo]?.X !== st.frame[2]) reached[memo] = { X: st.frame[2], k: 0 };
+  const r = reached[memo], k = (r.k = Math.max(r.k, lead < 0 ? 3 : lead)), now = k === 3 ? -1 : k;
+  const ok = Object.fromEntries(PAIR_STEPS.map(([key], j) => [key, j < k]));
+  const name = [...st.xy].map(f => C.COLOR[f]).join('–'), pairsIn = C.PAIRS.filter(p => C.pairOk(s, p)).length;
+  return { html: `<p>Pair ${Math.min(4, pairsIn + 1)} of 4: ${name} <small>· case #${st.n}</small></p>`
+    + PAIR_STEPS.map(([k, label], j) => `<label class="${ok[k] ? 'ok' : j === now ? 'now' : ''}"><input type="checkbox" tabindex="-1" ${ok[k] ? 'checked' : ''}>${j + 1}. ${label}</label>`).join('') };
+}
+
 // ---- lesson panel --------------------------------------------------------------------------------
 const pts = () => store.get('f2l', {}); // F2L case -> thirds of a point; 9 = learned
 const learned = () => F2L.filter(c => (pts()[c.n] ?? 0) >= 9).length;
@@ -417,20 +448,24 @@ function renderTabs() {
     return b;
   }));
 }
+// F2L: the next case to learn (the one you picked, else the first not learned yet), and all 41 as a checklist
+const nextGoal = () => { const p = pts(); return sel && (p[sel] ?? 0) < 9 ? sel : F2L.find(c => (p[c.n] ?? 0) < 9)?.n; };
+const pick = n => { sel = n; store.set('goal', n); refresh(); };
+const ptsBar = v => `<span class="pts" title="${thirds(v)}">${[0, 1, 2].map(k => `<i style="--f:${Math.max(0, Math.min(3, v - 3 * k)) / 3 * 100}%"></i>`).join('')}</span>`;
 function renderCases() {
-  const p = pts(), cur = task?.kind === 'f2l' && !task.pre ? task.n : null, n = sel ?? cur;
-  $('grid').replaceChildren(...F2L.map(c => {
-    const b = document.createElement('button'), v = p[c.n] ?? 0;
-    b.textContent = c.n;
-    b.className = [v >= 9 && 'learned', c.n === cur && 'cur', c.n === sel && 'sel'].filter(Boolean).join(' ');
-    b.style.setProperty('--p', `${v / 9 * 100}%`);
-    b.title = `Case #${c.n}: ${thirds(v)}`;
-    b.onclick = () => { sel = sel === c.n ? null : c.n; refresh(); };
-    return b;
+  const p = pts(), cur = task?.kind === 'f2l' && !task.pre ? task.n : null, g = nextGoal();
+  $('goal').innerHTML = !g ? '<h3 class="done-all">All 41 cases learned 🎉</h3>' : `<p class="stage">Next goal</p>
+    <h3>Case #${g} ${ptsBar(p[g] ?? 0)}</h3><code>${F2L.find(c => c.n === g).alg}</code>
+    <div class="row"><button data-act="demo">▶ Demo</button>${g === cur ? '<b>It’s on your cube now: solve it!</b>' : '<button data-act="setup" class="primary">Set up on my cube</button>'}</div>
+    <span style="color:var(--muted);font-size:13px">${thirds(p[g] ?? 0)}. Pick any case below to make it your goal.</span>`;
+  $('list').replaceChildren(...F2L.map(c => {
+    const v = p[c.n] ?? 0, row = document.createElement('label');
+    row.className = [v >= 9 && 'learned', c.n === g && 'goal'].filter(Boolean).join(' ');
+    row.innerHTML = `<input type="checkbox" tabindex="-1" ${v >= 9 ? 'checked' : ''}><b>#${c.n}</b><code>${c.alg}</code>`
+      + `<span>${c.n === cur ? '<span class="tag">on cube</span> ' : ''}${v >= 9 ? '' : ptsBar(v)}</span>`;
+    row.onclick = e => { e.preventDefault(); pick(c.n); };
+    return row;
   }));
-  $('case-line').innerHTML = n ? `<b>Case #${n}${n === cur ? ' (on your cube)' : ''}</b> <code>${F2L.find(c => c.n === n).alg}</code> <span>${thirds(p[n] ?? 0)}</span>
-    <button data-act="demo">▶ Demo</button>${n === cur ? '' : '<button data-act="setup">Set up on my cube</button>'}`
-    : 'Tap a case to watch it or set it up on your cube.';
 }
 let shownFrame;
 function refresh() {
@@ -440,7 +475,7 @@ function refresh() {
   for (const el of document.querySelectorAll('.solve')) el.hidden = !!L;
   $('demo-bar').hidden = !demo;
   document.querySelector('.row.learn').hidden = !L || !!demo;
-  $('cases').hidden = L?.id !== 'f2l' || !!demo;
+  $('goal').hidden = $('list').hidden = L?.id !== 'f2l' || !!demo;
   if (gyro.setup) { $('stage').textContent = 'Orientation setup'; $('case').textContent = `Pose ${gyro.setup.length + 1} of 4`; }
   else if (L) {
     $('stage').textContent = `Lesson ${mode + 1} of ${C.LESSONS.length}${demo ? ' · demo' : task.stage === 'scramble' ? ` · ${task.title}` : ''}`;
@@ -456,13 +491,19 @@ function refresh() {
     $('next-lesson').hidden = !(task.stage === 'done' && C.LESSONS[mode + 1]);
     if (L.id === 'f2l') renderCases();
   }
+  const f2lSt = !L ? null : demo ? (seg?.kind === 'f2l' ? seg : null) : task.kind === 'f2l' ? task : null;
+  const pv = f2lSt && pairView(demo ? demoState() : cube, f2lSt, demo ? 'demo' : 'real');
+  $('pair-steps').hidden = !pv || (demo && demo.pos === demo.moves.length - 1);
+  if (pv) $('pair-steps').innerHTML = pv.html;
   renderHold();
   if (shownFrame && shownFrame !== frame) { $('hold').classList.remove('flash'); void $('hold').offsetWidth; $('hold').classList.add('flash'); }
   shownFrame = frame;
   const doneNote = task.stage !== 'done' ? '' : L && !store.get('done', []).includes(L.id) ? 'Your cube is already past this step. Press Practice scramble to mix it up, or Watch demo first.'
     : (C.LESSONS[mode + 1] ? `Next: ${TEXT[C.LESSONS[mode + 1].id].title}. Or Practice scramble to go again.` : 'Your cube is solved! 🎉 Practice scramble to go again.');
   $('note').textContent = gyro.setup ? 'Once only, so the screen can follow your cube: hold it exactly like the picture, keep it still, press Space. Four poses.'
-    : demo ? (demo.pos === demo.moves.length - 1 ? `✓ ${T.title} done. Now try it on your cube.` : caption(seg)) : [slotNote(frame), task.note, doneNote].filter(Boolean).join(' ');
+    : demo ? (demo.pos === demo.moves.length - 1 ? `✓ ${T.title} done. Now try it on your cube.` : pv ? '' : caption(seg))
+    : pv ? (task.pre ? 'A piece is stuck in another slot: take it out first.' : '') // the steps above say what to do
+    : [slotNote(frame), task.note, doneNote].filter(Boolean).join(' ');
   const moves = !gyro.setup && (!L || help || demo || task.stage === 'scramble');
   // the alg being followed: the demo's current step, or your cube's tracker
   const chips = !moves ? [] : demo ? demo.moves.map((m, k) => ({ ...m, k })).filter(m => m.seg === seg)
@@ -498,7 +539,8 @@ let aimed;
 function lessonTask() {
   const L = lesson(), Y = C.YELLOW_TOP;
   if (L.goal(cube)) return { stage: 'done', frame: Y, alg: '', focus: [] };
-  const st = C.lessonStep(mode, cube);
+  const st = C.lessonStep(mode, cube, lesson().id === 'f2l' ? f2lX : undefined);
+  if (st.kind === 'f2l') f2lX = st.frame[2];
   if (st.alg === undefined) return { stage: 'stuck', frame: Y, alg: '', focus: [], note: "Can't find a plan from here. Press Sync, or Practice scramble to start over." };
   return { ...st, stage: st.stage ?? 'lesson', name: NAME[st.kind](st), note: caption(st) };
 }
@@ -537,7 +579,7 @@ function f2lTurn(m) {
     store.set('f2l', p);
     note = clean ? `✓ Case #${c.n}, clean! ${thirds(p[c.n])}.`
       : `✓ Case #${c.n}${r.helped ? ' with help' : ` in ${r.turns} moves (its alg takes ${c.len})`}: a third of a point. ${thirds(p[c.n])}.`;
-    if (was < 9 && p[c.n] >= 9) note = `🎉 Case #${c.n} learned!`;
+    if (was < 9 && p[c.n] >= 9) note = `🎉 Case #${c.n} learned!${nextGoal() ? ` Next goal: case #${nextGoal()}.` : ''}`;
   }
   help = false;
   replan(note);
@@ -575,7 +617,7 @@ function follow(title, alg, frame, msg, doneMsg) {
 function setupCase(n) {
   const set = C.caseSetup(cube, n);
   if (!set) { pendingSetup = n; help = true; replan(`Cross first (moves below), then case #${n} gets set up.`); return refresh(); }
-  pendingSetup = null; help = false; sel = null;
+  pendingSetup = null; help = false;
   follow(`Set up case #${n}`, set.alg, set.frame, `These moves set up case #${n}. Then solve it yourself.`, `✓ Case #${n} is set up. Your turn: solve it!`);
 }
 function practice() {
@@ -585,7 +627,7 @@ function practice() {
 function setMode(k) {
   if (demo) exitDemo();
   mode = k; store.set('mode', k);
-  help = false; pendingSetup = null; sel = null; f2lRun = null;
+  help = false; pendingSetup = null; f2lRun = null;
   replan();
   paint(snapshot());
   refresh();
@@ -606,7 +648,7 @@ function demoFrame() { // how to hold it for the next move
   if (i >= m.length) return m.at(-1).mv.frame;
   return i === 0 || m[i].seg !== m[i - 1].seg ? m[i].seg.frame : m[i - 1].mv.frame;
 }
-function jump() { queue.length = 0; if (anim) settle(anim); anim = null; paint(snapshot()); }
+function jump() { reached.demo = null; queue.length = 0; if (anim) settle(anim); anim = null; paint(snapshot()); }
 function startDemo(n) {
   stopPlay();
   const d = C.demo(mode, n);
@@ -774,11 +816,11 @@ $('reset').onclick = async () => { await send(C.GOCUBE.resetSolved); setCube(C.S
 $('scramble').onclick = () => follow('Scramble', C.scramble(), C.HOME, 'Follow the moves, then the coach takes over.', '✓ Scrambled. Let’s solve it!');
 $('drill-f2l').onclick = () => follow('F2L practice', C.f2lDrill(), C.YELLOW_TOP, C.crossOk(cube) ? 'Keeps your cross, scrambles the pairs.' : 'Tip: this keeps whatever cross you have; solve it first.', '✓ Scrambled. Let’s solve it!');
 $('drill-ll').onclick = () => follow('Last-layer practice', C.llDrill(), C.YELLOW_TOP, C.f2lOk(cube) ? 'Sets up a random OLL + PLL.' : 'Tip: works best with F2L solved.', '✓ Scrambled. Let’s solve it!');
-$('demo-btn').onclick = () => startDemo(lesson()?.id === 'f2l' ? sel ?? (task.kind === 'f2l' && !task.pre ? task.n : undefined) : undefined);
+$('demo-btn').onclick = () => startDemo(lesson()?.id === 'f2l' ? (task.kind === 'f2l' && !task.pre ? task.n : nextGoal()) : undefined);
 $('help-btn').onclick = () => { help = !help; if (f2lRun && help) f2lRun.helped = true; replan(note); refresh(); };
 $('practice-btn').onclick = practice;
 $('next-lesson').onclick = () => setMode(mode + 1);
-$('case-line').onclick = e => { const a = e.target.dataset.act, n = sel ?? task.n; if (a === 'demo') startDemo(n); if (a === 'setup') setupCase(n); };
+$('goal').onclick = e => { const a = e.target.dataset.act, n = nextGoal(); if (a === 'demo') startDemo(n); if (a === 'setup') setupCase(n); };
 $('d-restart').onclick = () => { stopPlay(); demo.pos = -1; jump(); refresh(); };
 $('d-back').onclick = demoBack;
 $('d-next').onclick = () => { stopPlay(); demoNext(); };
