@@ -102,6 +102,7 @@
     <button id="connect" class="primary">Connect GoCube</button>
     <span id="gyro" class="muted"></span>
     <button id="calibrate" title="Hold the cube as shown on screen, then press (or press Space)">Calibrate view</button>
+    <button id="imu" title="Fixes fast drift. Put the cube on a table, orange centre up, don't touch it, then press">Reset gyro</button>
     <button id="sync" title="Ask the cube for its current state">Sync</button>
     <button id="reset" title="Your cube is physically solved: tell the cube and the coach">My cube is solved</button>
   </div>
@@ -156,7 +157,6 @@
     </div>
     <form id="typeForm"><input id="typed" placeholder="No cube? Type moves as you hold it: R U R' U'" autocomplete="off"><button>Do</button></form>
     <details><summary>Cube log</summary>
-      <p class="row"><button id="imu">Reset gyro</button> Fixes fast drift: put the cube on a table, orange centre up, don't touch it, then press.</p>
       <p class="row"><button id="save-log">Save log</button> Everything since the page opened, gyro readings too, as cube.log.</p>
       <pre id="log"></pre>
     </details>
@@ -180,7 +180,7 @@ let task, track, note = '';
 const opts = store.get('opts', { oll2: true, pll2: true });
 // gyro: q = latest sensor quaternion, axes = how the sensor sits in the cube (one-time setup),
 // cal = this session's calibration, setup = poses recorded so far while setting up, frame = how you hold it now
-const gyro = { q: null, axes: store.get('axes', null), cal: null, setup: null, frame: null };
+const gyro = { q: null, axes: store.get('axes2', null), cal: null, setup: null, frame: null };
 // lessons: mode = lesson index or 'solve'; help = moves shown; demo = sample cube being played
 let mode = store.get('mode', 0), help = false, demo = null, pendingSetup = null, f2lRun = null, sel = null;
 const lesson = () => (mode === 'solve' ? null : C.LESSONS[mode]);
@@ -654,7 +654,7 @@ function calibrate() {
   log(`orientation fit: M=[${fit.M}] inv=${fit.inv} err=${fit.err.toFixed(2)}`);
   if (!(fit.err <= 1.5)) { note = "Those poses didn't line up. Press Calibrate view to try again, holding each pose a bit more carefully."; return refresh(); }
   gyro.axes = { M: fit.M, inv: fit.inv };
-  store.set('axes', gyro.axes);
+  store.set('axes2', gyro.axes);
   gyro.cal = C.calibrate(poses.at(-1).q, poses.at(-1).frame, gyro.axes);
   gyro.frame = poses.at(-1).frame;
   note = '✓ Orientation set up: the screen follows your cube now.';
