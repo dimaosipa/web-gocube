@@ -162,6 +162,10 @@ for (const id of ['ycross', 'yface', 'corners', 'edges']) { // practice keeps ea
   }
   assert.ok(joined > 4, `only ${joined} paired states`);
   assert.ok(C.pairSteps(SOLVED, 'F').done);
+  for (const c of F2L.filter(c => c.n >= 37)) { // in-slot cases: both pieces in the slot, the wrong way round
+    const st = C.pairSteps(setup(c.alg), 'F');
+    assert.ok(st.wrong && st.stuck && !st.free, `case ${c.n} should read as in the slot the wrong way round`);
+  }
 }
 
 // ---- tracker: follow an alg quarter turn by quarter turn, like the cube reports it ----------------

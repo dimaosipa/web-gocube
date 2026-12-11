@@ -401,7 +401,9 @@ export function pairSteps(s, X) {
   const [pc, pe] = [c, e].map(p => cubieOf(POS[p[0]]));
   const touching = top(c) && top(e) && pc.reduce((a, v, k) => a + Math.abs(v - pe[k]), 0) === 1;
   const joined = touching && c.every(i => e.every(j => normal(i) !== normal(j) || s[i] === s[j]));
-  return { free: ready || (top(c) && top(e)), paired: ready || joined, done: false, ready, joined };
+  // both pieces down in the slot but not solved: twisted or flipped, so the first step is to take them out
+  const stuck = !top(c) && !top(e), wrong = stuck && same([c, e].map(p => p.join()), slotPieces(xy).map(p => p.join()));
+  return { free: ready || (top(c) && top(e)), paired: ready || joined, done: false, ready, joined, stuck, wrong };
 }
 const slotKeys = xy => slotPieces(xy).map(p => key(p.map(home)));
 
