@@ -78,9 +78,10 @@
   #progress.ok { color: var(--ok); }
   #pair-steps p { margin: 0 0 6px; font-weight: 600; }
   #pair-steps p small { color: var(--muted); font-weight: 500; }
-  #pair-steps label { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; color: var(--muted); }
+  #pair-steps label { display: flex; gap: 10px; align-items: flex-start; padding: 7px 10px; border-radius: 9px; color: var(--muted); }
   #pair-steps label.now { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); font-weight: 600; }
   #pair-steps label.ok { color: var(--ok); }
+  #pair-steps label small { display: block; font-weight: 500; color: var(--muted); margin-top: 2px; }
   #pair-steps input { accent-color: var(--ok); width: 18px; height: 18px; margin: 0; pointer-events: none; flex: none; }
   #goal { border: 1.5px solid var(--accent); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
   #goal .stage { color: var(--accent); }
@@ -422,16 +423,23 @@ const PAIR_STEPS = [
   ['paired', 'Pair them up: side by side, colours matching'],
   ['done', 'Turn the top so the pair is over its slot, then put it in'],
 ];
+const HOW = [ // one line of how-to under the step you're on
+  l => (l.wrong ? "Hold it as shown and do R U R'. The pair comes up into the top layer, then pair it again."
+    : "A piece in another slot? Hold that slot at front-right and do R U R' to lift it out."),
+  () => "Turn the top to bring them together. Lift the corner with R U R' (or F' U' F) if it's in the way. Stuck? Show my moves.",
+  () => "Turn the top until the pair is right above the front-right slot, then drop it in with R U R' or F' U' F.",
+];
 // ticks stick for the pair you're on: pairing (R U R') briefly lifts the corner out of the top layer
 const reached = { real: null, demo: null };
 function pairView(s, st, memo) { // st = an f2l step (frame, xy, n)
   const live = C.pairSteps(s, st.frame[2]), lead = PAIR_STEPS.findIndex(([k]) => !live[k]);
   if (reached[memo]?.X !== st.frame[2]) reached[memo] = { X: st.frame[2], k: 0 };
-  const r = reached[memo], k = (r.k = Math.max(r.k, lead < 0 ? 3 : lead)), now = k === 3 ? -1 : k;
+  const r = reached[memo], k = (r.k = live.stuck ? lead : Math.max(r.k, lead < 0 ? 3 : lead)), now = k === 3 ? -1 : k; // both pieces down: start over
   const ok = Object.fromEntries(PAIR_STEPS.map(([key], j) => [key, j < k]));
   const name = [...st.xy].map(f => C.COLOR[f]).join('–'), pairsIn = C.PAIRS.filter(p => C.pairOk(s, p)).length;
   return { html: `<p>Pair ${Math.min(4, pairsIn + 1)} of 4: ${name} <small>· case #${st.n}</small></p>`
-    + PAIR_STEPS.map(([k, label], j) => `<label class="${ok[k] ? 'ok' : j === now ? 'now' : ''}"><input type="checkbox" tabindex="-1" ${ok[k] ? 'checked' : ''}>${j + 1}. ${label}</label>`).join('') };
+    + PAIR_STEPS.map(([key, label], j) => `<label class="${ok[key] ? 'ok' : j === now ? 'now' : ''}"><input type="checkbox" tabindex="-1" ${ok[key] ? 'checked' : ''}>`
+      + `<span>${j + 1}. ${j === 0 && live.wrong ? "It's in its slot the wrong way round: take it out" : label}${j === now ? `<small>${HOW[j](live)}</small>` : ''}</span></label>`).join('') };
 }
 
 // ---- lesson panel --------------------------------------------------------------------------------
