@@ -512,7 +512,7 @@ function refresh() {
   renderHold();
   if (shownFrame && shownFrame !== frame) { $('hold').classList.remove('flash'); void $('hold').offsetWidth; $('hold').classList.add('flash'); }
   shownFrame = frame;
-  const doneNote = task.stage !== 'done' ? '' : L && !store.get('done', []).includes(L.id) ? 'Your cube is already past this step. Press Practice scramble to mix it up, or Watch demo first.'
+  const doneNote = task.stage !== 'done' ? '' : L && !store.get('done', []).includes(L.id) ? L.id === 'f2l' && f2lSlow ? `F2L is in, but ${SLOW_F2L}` : 'Your cube is already past this step. Press Practice scramble to mix it up, or Watch demo first.'
     : (C.LESSONS[mode + 1] ? `Next: ${TEXT[C.LESSONS[mode + 1].id].title}. Or Practice scramble to go again.` : 'Your cube is solved! 🎉 Practice scramble to go again.');
   $('note').textContent = gyro.setup ? 'Once only, so the screen can follow your cube: hold it exactly like the picture, keep it still, press Space. Four poses.'
     : demo ? (demo.pos === demo.moves.length - 1 ? `✓ ${T.title} done. Now try it on your cube.` : pv ? '' : caption(seg))
@@ -573,10 +573,17 @@ function progress(m) {
   if (st === 'off' && track.off.length > 3) return replan('New plan from where your cube is now.');
   if (st !== 'ok' && task.goal?.(cube)) return replan(`✓ ${task.name}: done your own way`);
 }
-// F2L: which case each unsolved pair is in, counted from the last pair you put in
+// F2L: which case each unsolved pair is in, counted from the last pair you put in.
+// f2lSlow, since the last scramble: null = no pair judged yet, true = some pair took help or more than its
+// plan + SLACK moves, false = every pair clean. F2L gets its tick only on false. Only a scramble clears it,
+// so switching tabs mid-F2L doesn't
+const SLACK = 2;
+let f2lSlow = null;
+let armed = new Set(); // lessons you've been on since the last scramble: the one before done, this one not
+const SLOW_F2L = `not cleanly yet. For the ✓, Practice scramble and put every pair in without help, each in at most ${SLACK} moves more than its alg.`;
 function startRun() {
   const cases = {};
-  for (const X of 'FRBL') { const r = C.pairPlan(cube, X); if (r && !r.pre) cases[C.key(r.xy)] = { n: r.n, len: r.len }; }
+  for (const X of 'FRBL') { const r = C.pairPlan(cube, X); if (r) cases[C.key(r.xy)] = { n: r.pre ? null : r.n, len: r.len }; }
   f2lRun = { cases, turns: 0, last: null, helped: help, kept: C.PAIRS.filter(p => C.pairOk(cube, p)).map(C.key) };
 }
 function f2lTurn(m) {
@@ -586,9 +593,9 @@ function f2lTurn(m) {
   r.helped ||= help;
   const xy = C.PAIRS.map(C.key).find(p => C.pairOk(cube, p) && !r.kept.includes(p));
   if (!xy || !C.crossOk(cube) || !r.kept.every(p => C.pairOk(cube, p))) return;
-  const c = r.cases[xy];
-  if (c) {
-    const p = pts(), was = p[c.n] ?? 0, clean = !r.helped && r.turns <= c.len + 2;
+  const c = r.cases[xy], clean = c && !r.helped && r.turns <= c.len + SLACK;
+  if (c?.n) {
+    const p = pts(), was = p[c.n] ?? 0;
     p[c.n] = was + (clean ? 3 : 1);
     store.set('f2l', p);
     note = clean ? `✓ Case #${c.n}, clean! ${thirds(p[c.n])}.`
@@ -597,6 +604,7 @@ function f2lTurn(m) {
   }
   help = false;
   replan(note);
+  f2lSlow = f2lSlow || !clean;
   startRun();
 }
 function onTurn(m) { // one cube-frame quarter turn, from the cube or typed
@@ -605,15 +613,21 @@ function onTurn(m) { // one cube-frame quarter turn, from the cube or typed
   note = '';
   progress(m);
   const L = lesson();
-  if (L && task.stage !== 'scramble') {
-    if (L.id === 'f2l' && f2lRun) f2lTurn(m);
-    if (!L.goal(before) && L.goal(cube)) {
-      const done = store.get('done', []);
-      if (!done.includes(L.id)) store.set('done', [...done, L.id]);
-      note = [L.id === 'f2l' && note, `✓ ${TEXT[L.id].title} done!`].filter(Boolean).join(' '); // keep the case credit
+  if (task.stage !== 'scramble') {
+    if (L?.id === 'f2l' && f2lRun) f2lTurn(m);
+    // every lesson this turn finished, whichever tab is open (the edges tab coaches corners first, and people
+    // carry on past a tab), as long as you were on it: armed. Not done by luck, like an F2L drill ending with
+    // the top still crossed. F2L only counts from its own tab, every pair clean
+    C.LESSONS.forEach((l, j) => { if (j && C.LESSONS[j - 1].goal(before) && !l.goal(before)) armed.add(j); });
+    const fresh = C.LESSONS.filter((l, j) => !l.goal(before) && l.goal(cube) && (j === mode || !j || armed.has(j))
+      && (l.id !== 'f2l' || (L === l && f2lSlow === false)));
+    const had = store.get('done', []), news = fresh.filter(l => l === L || !had.includes(l.id)); // F2L algs break and remake the cross
+    if (fresh.length) store.set('done', [...new Set([...had, ...fresh.map(l => l.id)])]);
+    if (L && news.length) {
+      note = [L.id === 'f2l' && note, `✓ ${TEXT[news.at(-1).id].title} done!`].filter(Boolean).join(' '); // keep the case credit
       help = false;
     }
-    if (pendingSetup && C.crossOk(cube)) setupCase(pendingSetup);
+    if (L && pendingSetup && C.crossOk(cube)) setupCase(pendingSetup);
   }
   if (!demo) spin(m.letter, m.amt === 3 ? -1 : 1, snapshot());
   refresh();
@@ -623,7 +637,7 @@ function follow(title, alg, frame, msg, doneMsg) {
   task = { stage: 'scramble', title, name: 'Follow these moves', frame, alg, focus: [], doneMsg };
   track = new C.Tracker(alg, frame, cube);
   note = msg;
-  f2lRun = null;
+  f2lRun = null; f2lSlow = null; armed = new Set();
   if (aimed !== 'scramble') { aim('scramble'); aimed = 'scramble'; }
   paint(snapshot());
   refresh();
