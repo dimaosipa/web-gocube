@@ -807,6 +807,8 @@ function onFrame(raw) {
 
 // ---- controls ---------------------------------------------------------------------------------------
 $('connect').onclick = connect;
+// drop the link on refresh/close, or the cube thinks it's still connected and won't advertise until it times out
+addEventListener('pagehide', () => device?.gatt.connected && device.gatt.disconnect());
 $('calibrate').onclick = e => { if (e.shiftKey) { gyro.axes = null; gyro.setup = null; } calibrate(); }; // shift-click redoes the setup
 document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target !== $('typed')) { e.preventDefault(); calibrate(); } });
 document.addEventListener('click', () => { if (document.activeElement !== $('typed')) document.activeElement?.blur(); }); // so Space never re-presses a button
