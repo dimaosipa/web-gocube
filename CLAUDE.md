@@ -10,6 +10,11 @@ Cube Coach: a single-page Rubik's cube coach for the GoCube (Bluetooth smart cub
 - `npm start` (= `python3 serve.py`): serves on http://localhost:8000, uncached, and appends the page's `POST /log` to `cube.log` (truncated on start) so you can `tail -f cube.log` while someone uses the cube. On GitHub Pages the POST fails and the page offers a "save log" download instead.
 - Web Bluetooth only works in Chrome/Edge. Without a cube, the "Type moves" box in the page feeds moves through the same path as the cube (`onTurn`).
 
+## Git workflow
+
+- When a piece of work is done and `npm test` passes, commit it on a branch, push, and open a PR against `main` without asking.
+- Changes that touch only `.md` files skip the PR: commit and push them straight to `main`.
+
 ## Architecture
 
 Three source files, one HTML page:
